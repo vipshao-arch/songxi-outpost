@@ -1,0 +1,13 @@
+:root{--left:env(safe-area-inset-left,0px);--right:env(safe-area-inset-right,0px);color-scheme:dark}
+*{box-sizing:border-box;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+body,html{background:#091315;margin:0;overflow:hidden;overscroll-behavior:none}
+canvas,#hud,#intro{position:absolute;inset:0;width:100%;height:100%}
+#overlay{z-index:2}
+.enemy{position:absolute;top:0;left:0;will-change:transform;pointer-events:none;color:#f7dfb4;text-shadow:0 1px 3px black;text-align:center;font:600 1.55vh/1.6 serif;width:7vh;border-bottom:3px solid #231714}
+.enemy i{position:absolute;top:100%;left:0;height:3px;background:#da6141}
+.modal .enemy,[hidden]{display:none!important}
+#intro{z-index:4;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 74%,#21373a,#081114 76%);color:#e5c48b;text-align:center;font:16px KaiTi,STKaiti,serif}
+main{width:min(88vw,560px)}
+h1{font-size:min(12vw,9vh);letter-spacing:.2em;padding-left:.2em;color:#fff4d6;margin-bottom:.22em}
+.req,#status{font:13px/1.85 system-ui;color:#b6c3bc}
+progress{display:block;width:80%;height:3px;accent-color:#d8af66;margin:22px auto 12px}
