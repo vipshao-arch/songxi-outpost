@@ -489,7 +489,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
  // before applying it so moving limbs never invert the lantern falloff.
  let diffuseGI=max(vec3f(0.),light.rgb-vec3f(7.64,4.27,2.06)*axisLight.w*(1.35-.92*day));
  let lam=(diffuseGI*mix(1.,orient,.48+.52*bounceFade)*mix(1.12,select(1.37,1.68,k==8),day)
-     +(light.rgb-diffuseGI)*(1.-.72*smoothstep(.006,.1,axisLight.w)))*fade;
+     +(light.rgb-diffuseGI)*(1.14-.84*smoothstep(.006,.1,axisLight.w)))*fade;
  let gapLight=(1.-shadeV)*(.31+.69*canopyOpen)*day*(1.-.82*wet)*fade;
  let filtered=diffuseGI*vec3f(.83,.94,.63)*gapLight*(.61+.46*orient)
      +vec3f(.94,.81,.63)*diffuseGI*(1.-shadeV)*day*(1.-.68*wet)*(.13+.26*sat(-n.y))*fade;
@@ -637,13 +637,14 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   wave+=stepSlope*1.67;
   let shift=slope*(.009+.009*(1.-pool))+wave*.019*max(u.foot.w,.49);
   let uvp=(u.vp*vec4f(p,1)).xy/(u.vp*vec4f(p,1)).w*vec2f(.5,-.5)+.5+shift;
-  let roughMip=clamp(.39+1.28*(1.-pool)+.45*wet+.38*sat(length(fwidth(shift))*170.),0.,2.);
+  let roughMip=clamp(.32+1.22*(1.-pool)+.35*wet+.38*sat(length(fwidth(shift))*170.),0.,2.);
   let reflected=textureSampleLevel(refl,clampSam,uvp,roughMip).rgb;
   let nv=sat(dot(v,n));
-  let factor=.219+.39*pow(1.-nv,3.);
+  let factor=.249+.405*pow(1.-nv,3.);
+  let glint=smoothstep(.026,.139,dot(reflected,vec3f(.22,.70,.08)));
   let sheenSky=vec3f(.011,.015,.022)*(.5+day);
   let reach=pool*.82*(1.-smoothstep(21.,40.,dist))*(1.-smoothstep(.08,.61,abs(p.y-u.env.w)));
-  col=mix(col,col*.69+factor*(reflected*vec3f(1.28,1.22,1.16)+sheenSky)*ao+vec3f(.035,.059,.085)*length(wave)*u.foot.w+vec3f(.18,.24,.26)*length(stepSlope),reach);
+  col=mix(col,col*.54+factor*(reflected*(1.+.56*glint)*vec3f(1.38,1.32,1.26)+sheenSky)*ao+vec3f(.035,.059,.085)*length(wave)*u.foot.w+vec3f(.18,.24,.26)*length(stepSlope),reach);
  }
  if(k==1||k==50){
    let foot=(p.xz-u.foot.xz)*vec2f(1.53,2.18);

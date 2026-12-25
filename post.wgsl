@@ -219,9 +219,19 @@ struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
  c=mix(c*(1.+c*.12)/(1.+c*.74),film*mesopic,.23+.047*day);
  // Match the black floor by ambient light. Keep atmospheric depth in the mid distance.
  let airLight=smoothstep(10.,32.,d);
- let toe=mix(.015,.007,day);
+ let toe=mix(.010,.004,day);
  let lift=mix(toe,mix(.034,.041,day),airLight);
- out.display=vec4f(pow(max(vec3f(0),c),vec3f(.514))+lift,1);return out;
+ // Film response measured against the daytime canopy and wet road.
+ // Keep distant in-scattering and legibility of blue-black shadows.
+ let positive=max(vec3f(0),c);
+ let energy=dot(positive,vec3f(.22,.70,.08));
+ let local=1.-airLight;
+ let shade=(1.-smoothstep(.011,.102,energy))*local;
+ let responseRGB=vec3f(1.,1.,1.045+.048*airLight)
+     *mix(1.,.78-.105*day-.082*wet,shade)
+     *(1.+.12*airLight*smoothstep(.12,.36,energy));
+ let print=pow(positive*responseRGB,vec3f(.514));
+ out.display=vec4f(print+lift,1);return out;
 }
 fn satD(x:f32)->f32{return clamp(x,0.,1.);}
 // Resolve occlusion at the emitter, then diffuse into the existing HDR bloom.
