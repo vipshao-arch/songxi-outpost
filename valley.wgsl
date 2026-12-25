@@ -72,11 +72,13 @@ override rigid:bool=false;
   let burst=u.lamps[108];let age=t-burst.z;
   if(age>=0.&&age<.82){
     let rush=mix(world,root.xz,select(.83,.13,crown||length(o.m[0].xyz)>5.))-burst.xy;
+    if(dot(rush,rush)<196.){
     let r=length(rush);let radial=rush/(r+.15);let facing=vec2f(sin(burst.w),cos(burst.w));
     let front=r-8.3*age;
     let impulse=(1.-smoothstep(.13,.82,age))*exp(-.84*front*front)*(.43+.57*max(dot(radial,facing),0.));
     let push=(radial*.78+facing*.22)*weight*impulse*select(select(.58,.79,k==14||banner),.18,crown);
     p+=vec3f(push.x,-length(push)*.37,push.y);
+    }
   }
  }
  }
@@ -198,6 +200,17 @@ fn relief(st:vec2f,dir:vec2f)->vec2f{
  if(p.y<u.env.y+select(.012,.074,k==1)){discard;}
  cut(k,a.uv);
  // Pass/Rain's distant puddle pass avoids a second evaluation of complex relief.
+ // A reflected road is filtered by the water. Never run the main
+ // parallax and puddle receiver on the virtual side of the mirror.
+ if(k==1){
+   let road=smoothstep(.04,.36,a.c.r*a.c.g);
+   let dirt=textureSampleBias(earth,sam,p.xz*.24,.36).rgb;
+   let stone=textureSampleBias(base,sam,p.xz*.176,.36).rgb;
+   let flat=mix(dirt,stone,road);
+   let li=vis(p,normalize(a.n))*(.22+.78*sat(dot(normalize(a.n),u.sun.xyz)));
+   let sun=mix(vec3f(.19,.28,.44),vec3f(3.4,2.97,2.32),u.sun.w)*(1.-.79*u.foot.w);
+   return vec4f(atmo(flat*(.67*u.sky.rgb+local(p)+li*sun)*(.81-.28*u.foot.w),p,distance(p,u.eye.xyz)),1.);
+ }
  if(u.env.z>1.5&&(k==11||k==22||k==25||k==28||k==24||k==4||k==3)&&dot(p-u.eye.xyz,p-u.eye.xyz)>81.){
    let ng=normalize(a.n);
    var pigment=textureSampleBias(base,sam,a.uv,.42).rgb;
@@ -336,11 +349,13 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   albedo=mix(soil,rock,stone)*(.844+.68*textureSample(trail,sam,s*1.514,1).r)*mix(1.,clamp(.83+1.09*chips.g,.78,1.29),detail);
   albedo=mix(albedo,textureSample(cliff,sam,q*.079).rgb*.62,smoothstep(.23,.61,1.-n.y));
   let heightBias=mix(gravelN.a,ht,stone);
-  let pocket=catchment(s)+.227*u.sky.w+.073*(.5-heightBias)+.026*(dust-.5)+.044*(stone-.51);
-  let openSky=skyAccess(p);
-  let grade=smoothstep(.990,.9992,n.y)*(1.-smoothstep(18.,37.,dist))*smoothstep(-2.65,-2.41,site.y)*openSky;
-  pool=smoothstep(.663,.776,pocket)*grade*smoothstep(.018,.744,u.sky.w)*(.945+.041*stone);
-  let fringe=smoothstep(.564,.696,pocket)*(1.-smoothstep(.663,.776,pocket))*u.sky.w*grade;
+  // Water belongs to a world-space depression. Parallax and viewing mip
+  // can change the glints, but do not move the boundary of the depression.
+  let pocket=catchment(s)+.219*u.sky.w+.028*(dust-.5)+.035*(path-.51);
+  let openSky=skyAccess(p+vec3f(0.,.19,0.));
+  let grade=smoothstep(.990,.9992,n.y)*(1.-smoothstep(21.,42.,dist))*smoothstep(-2.65,-2.41,site.y)*openSky;
+  pool=smoothstep(.646,.794,pocket)*grade*smoothstep(.018,.744,u.sky.w)*(.945+.041*stone);
+  let fringe=smoothstep(.554,.688,pocket)*(1.-smoothstep(.646,.794,pocket))*u.sky.w*grade;
   let basin=.52*noise(s*.239+7.82)+.178*freckle+.146*noise(s*.766)+.169*dust;
   wet=max(wash,sat(.082+.24*basin+.13*dust+wet*openSky*(.52+.22*basin)+pool*.69+.27*fringe));
   let gn=gravelN.rg*2.-1.;
@@ -495,7 +510,8 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
  n=normalize(n*nz+(slope.x*tangent+slope.y*bitangent)*normalPower*u.lamps[109].x*(1.-.9*pool));
  let submerged=smoothstep(.002,.22,-3.36-p.y);
  let tide=p.y+3.36;
- let wetRock=(1.-smoothstep(.048,.474+.26*noise(p.xz*2.56),tide))*(1.-submerged);
+ var wetRock=0.;
+ if(tide>-.22&&tide<.74){wetRock=(1.-smoothstep(.048,.474+.26*noise(p.xz*2.56),tide))*(1.-submerged);}
  let shadeV=mix(vis(p,normalize(a.n)),1.,.012+.132*u.foot.w+.119*(1.-day));
  let dl=sat(dot(l,n));
  // Only exposed banks receive water bounce. Soft vertical falloff under bridges.
@@ -530,7 +546,8 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
  let lam=(diffuseGI*mix(1.,orient,.48+.52*bounceFade)*mix(1.12,select(1.37,1.68,k==8),day)
      +(light.rgb-diffuseGI)*(1.14-.84*smoothstep(.006,.1,axisLight.w)))*fade;
  let gapLight=(1.-shadeV)*(.31+.69*canopyOpen)*day*(1.-.82*wet)*fade;
- let filtered=diffuseGI*vec3f(.83,.94,.63)*gapLight*(.61+.46*orient)
+ let skyFacing=sat(.47+.53*geom.y);
+ let filtered=diffuseGI*mix(vec3f(1.08,.85,.59),vec3f(.72,1.01,.73),skyFacing)*gapLight*(.49+.64*orient)
      +vec3f(.94,.81,.63)*diffuseGI*(1.-shadeV)*day*(1.-.68*wet)*(.13+.26*sat(-n.y))*fade;
  let amber=max(0.,lam.r-1.21*lam.b);
  let back=pow(sat(dot(v,-l)),4.);
@@ -542,19 +559,19 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
    let uvw=(clamp((rel+.5)*vec3f(64,32,64),vec3f(.5),vec3f(63.5,31.5,63.5))+vec3f(0,0,320))/vec3f(160,48,384);
    let fluxRGB=textureSampleLevel(grid,clampSam,uvw,0).rgb;
    let axis=textureSampleLevel(grid,clampSam,uvw+vec3f(.4,0,0),0).rgb;
-   bounce+=fluxRGB*clamp(1.+1.39*dot(n,axis),.19,2.21)*nearFade*(1.11-.43*dl)*(.64+.36*ao)*day*(1.-.74*wet)*select(1.,1.25,k==8);
+   bounce+=fluxRGB*clamp(1.+1.61*dot(n,axis),.14,2.31)*nearFade*(1.18-.49*dl)*(.38+.62*ao)*day*(1.-.74*wet)*select(1.,1.25,k==8);
  }
  let damp=wet*select(.82,.24,leaf||k==8)*(1.-submerged);
  if(k!=1){rough=mix(rough,.39,damp);}
  if(k==23||k==4||k==1){
-   rough=mix(rough,.195+.124*(1.-ao),wetRock*.873);
+   rough=mix(rough,sqrt(.033+.077*(1.-ao)+variance),wetRock*.91);
    rough=mix(rough,.118+.07*u.foot.w,pool);
    rough=mix(rough,max(.74,rough),submerged);
  }
  albedo*=1.-.28*damp;
  let sp=pow(sat(dot(n,h)),mix(136.,6.,rough*rough));
  let treeGap=sat(.37+aperture*.51+.29*access);
- let softNight=vec3f(.032,.048,.061)*(.49+.51*treeGap)*(1.-day)*(.60+.4*ao)*(1.-.39*enclosed);
+ let softNight=vec3f(.032,.048,.061)*(.49+.51*treeGap)*(1.-day)*(.48+.52*ao)*(1.-.47*enclosed);
  var col=albedo*((sky+bounce+lam+filtered+softNight)*occ*contour+lit)+(.018+sheen*.115+damp*.044)*sunCol*sp*shadeV*(1.-submerged);
  if(k==4||k==23){
    // Porous wet band just above water. Under water the interface carries the highlights.
@@ -564,13 +581,13 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
    let nh=sat(dot(n,h));
    let filmLight=pow(nh,96.)*1.04+pow(nh,21.)*.137;
    // Water pools in the pores of the stone. Keep the light on its exposed facets.
-   let film=wetRock*(.45+.55*ao)*(.38+.62*sat(geom.y+.26));
+   let film=max(wetRock,damp*.67*skyFacing)*(.26+.74*ao)*(.38+.62*sat(geom.y+.26));
    let specDir=reflect(-v,normalize(mix(n,geom,.27)));
    if(u.env.z<.5&&film>.006){
      let horizon=pow(1.-sat(dot(n,v)),4.);
-     col+=envLight(p,specDir,.21+.11*(1.-ao))*film*(.039+.25*horizon)*(.47+.53*canopyOpen);
+     col+=envLight(p,specDir,.18+.145*(1.-ao)+variance)*film*(.048+.34*horizon)*(.31+.69*canopyOpen);
    }
-   col+=sunCol*shadeV*film*filmLight*.33+wetRock*sky*(.095+.26*pow(1.-sat(dot(geom,v)),3.));
+   col+=sunCol*shadeV*film*filmLight*.41+wetRock*sky*(.095+.26*pow(1.-sat(dot(geom,v)),3.));
  }
  col*=mix(vec3f(1.),vec3f(.78,.76,.695),smoothstep(-2.46,.93,p.y)*day);
   col+=riverFill*albedo*vec3f(.63,.698,.74)*(.25+.75*shadeV)*(1.-submerged);
@@ -578,7 +595,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
  let nvLit=sat(dot(n,v));let grazing=pow(1.-nvLit,4.);
  let r=reflect(-v,n);
  let skySpec=u.sky.rgb*(.17+.83*smoothstep(.02,.64,r.y))*(.018+.15*grazing);
- var poolBRDF=vec3f(0.);
+ var poolBRDF=vec3f(0.);var poolBase=vec3f(0.);
  if(!leaf&&u.env.z<.5&&dist<62.&&submerged<1.){
   let ab=textureSampleLevel(dfg,clampSam,vec2f(nvLit,rough),0).rg;
   let f0=mix(.036+.046*sheen,.021,pool);
@@ -590,6 +607,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   if(pool>.01){
     let specOcc=sat(pow(nvLit+ao,exp2(-16.*rough-1.))-1.+ao);
     let wetFresnel=sat(f0*ab.x+ab.y)*(1.-(1.-smoothstep(.05,.46,nvLit))*sat(pool*.23+wet*.11));
+    poolBase=probe;
     poolBRDF=vec3f(wetFresnel*specOcc)*mix(1.,sat(.53+canopyOpen*.88-.38*enclosed),rough*(1.-pool));
   }
   let amount=ao*mix(.22,.79,canopyOpen)*(1.-.89*pool)*(1.-smoothstep(42.,62.,dist));
@@ -689,7 +707,16 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
    col=mix(col,ash,smoothstep(.0,.81,age)) +vec3f(.61,.32,.103)*exp(-36.*band*band)*sin(age*3.1416);
  }
  if(k==1||k==50){col*=mix(mix(vec3f(.84,.94,.95),vec3f(.73,.763,.79),day),vec3f(1.09,1.04,.98),shadeV);}
- if(dist<31.&&pool>.01&&u.env.z<.5&&abs(p.y-u.env.w)<.62){
+ if(pool>.01&&u.env.z<.5){
+  // Keep the same wet BRDF outside the local mirror. Do not switch
+  // the whole receiver off when crossing a step, abutment or steep slope.
+  let nv=sat(dot(v,n));
+  let grazing=pow(1.-nv,3.);
+  let exposedSky=mix(.39,.84,canopyOpen)*(.91-.41*grazing);
+  let planeWeight=(1.-smoothstep(14.,31.,dist))*(1.-smoothstep(.05,.62,abs(p.y-u.env.w)));
+  var skyReturn=poolBase*exposedSky;
+  var splashFlash=vec3f(0.);
+  if(planeWeight>.0001){
   let q=p.xz*1.31;
   var wave=ripples(q,t)+ripples(q.yx*1.52+3.7,t*.87).yx*.53;
   var stepSlope=vec2f(0.);
@@ -707,15 +734,22 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let shift=n.xz*(.039+.016*pool)+wave*.014*max(u.foot.w,.49);
   let uvp=(u.vp*vec4f(p,1)).xy/(u.vp*vec4f(p,1)).w*vec2f(.5,-.5)+.5+shift;
   let roughMip=clamp(rough*4.9+.23*sat(length(fwidth(shift))*170.),0.,3.);
-  let reflected=textureSampleLevel(refl,clampSam,uvp,roughMip).rgb;
-  let nv=sat(dot(v,n));
-  let glint=smoothstep(.026,.184,dot(reflected,vec3f(.22,.70,.08)));
+  let mirrorSample=textureSampleLevel(refl,clampSam,uvp,roughMip);
+  // Alpha is optical coverage, zero on the background. Limit only the
+  // neutral sky, retaining narrow coloured lantern reflections.
   let edge=min(min(uvp.x,uvp.y),min(1.-uvp.x,1.-uvp.y));
-  let reach=pool*(1.-smoothstep(15.,31.,dist))*(1.-smoothstep(.08,.62,abs(p.y-u.env.w)))*smoothstep(.0,.035,edge);
-  let grazing=pow(1.-nv,3.);
-  let specular=reflected*(poolBRDF*(1.18+.82*glint)+(.138+.39*glint)*ao*vec3f(1.18,1.18,1.13));
-  let splashFlash=vec3f(.43,.69,.81)*(.29+.71*u.sky.rgb)*(length(stepSlope)*.67+length(wave)*.116*u.foot.w);
-  col=mix(col,col*(.71-.22*grazing)+specular+splashFlash,reach);
+  let reach=planeWeight*smoothstep(.0,.054,edge);
+  let reflected=mirrorSample.rgb;
+  let warm=smoothstep(.025,.22,reflected.r-reflected.b);
+  let power=dot(reflected,vec3f(.2126,.7152,.0722));
+  let filtered=reflected/(1.+(1.-warm)*max(0.,power-.112)*(1.55+1.71*grazing));
+  let cloud=u.fog.rgb*vec3f(.29,.42,.54)*exposedSky;
+  skyReturn=mix(skyReturn,filtered+cloud*(1.-mirrorSample.a),reach);
+  splashFlash=vec3f(.43,.69,.81)*(.29+.71*u.sky.rgb)*(length(stepSlope)*.67+length(wave)*.116*u.foot.w)*reach;
+  }
+  let glint=smoothstep(.074,.43,skyReturn.r-skyReturn.b);
+  let specular=skyReturn*(min(vec3f(.394),poolBRDF)+(.029+.168*glint)*ao);
+  col=mix(col,col*(.84-.14*grazing)+specular+splashFlash,pool);
  }
  if(k==1||k==50){
    let foot=(p.xz-u.foot.xz)*vec2f(1.53,2.18);
@@ -791,7 +825,7 @@ override baseLevel:f32=0.;
  let trans=exp(-vec3f(1.04,.46,.398)*min(path,5.));
  let sunlit=vis(p,vec3f(0,1,0));let tint=mix(vec3f(.19,.31,.56),vec3f(1),u.sun.w)*(1.-.58*rain);
  let caustic=smoothstep(.39,.78,cell((q-v.xz*path*.59)*.31+vec2f(.016,.021)*t+drift*.052).a)*smoothstep(.08,.38,path)*(1.-smoothstep(.43,1.21,path))*sunlit*u.sun.w*(1.-rain*.96);
- let bed=bottom/(1.+.64*bottom);
+ let bed=bottom/(1.+.49*bottom);
  // Sediment scatter fills the sunlit water column. Fade at the shore, preserve sky reflection at grazing angles.
  let volumeLight=(.095+.905*sunlit)*u.sun.w*(1.-rain*.87)*smoothstep(.09,1.15,path);
  let skyWindow=smoothstep(.26,.79,1.-v.y)*(.83+.17*m.r);
@@ -806,14 +840,21 @@ override baseLevel:f32=0.;
  let mirrored=clamp(planeUV+projected*vec2f(.62,1.)*(.069+.021*rain)*margin,vec2f(.002),vec2f(.998));
  // Pre-filter the reflected HDR image before sampling it. Preserve subpixel highlights.
  let level=1.37+1.12*rain+smoothstep(.03,.23,length(fwidth(n)));
- var c=textureSampleLevel(refl,clampSam,mirrored,min(3.,level)-baseLevel).rgb;
+ let smoothMirror=textureSampleLevel(refl,clampSam,mirrored,min(3.,level)-baseLevel).rgb;
+ let banks=margin*(1.-smoothstep(4.,10.,sep))*(1.-.67*rain);
+ // Recover fine reflected silhouettes from the coverage-resolved first level.
+ var c=smoothMirror;
+ if(banks>.015){
+   let crisp=textureSampleLevel(refl,clampSam,mirrored,1.-baseLevel).rgb;
+   c=mix(smoothMirror,crisp,banks*.54*(1.-smoothstep(.02,.18,length(fwidth(n)))));
+ }
  c=mix(vec3f(.075,.154,.179)*tint,c,(1.-smoothstep(31.,43.,dist))*margin);
  c*=mix(vec3f(.93,.975,1.),vec3f(.975),rain);
  c=c/(1.+max(0.,max(c.r,c.g)-.83)*.46);
  let haze=(1.-smoothstep(.095,.56,abs(v.y)))*(1.-smoothstep(.012,.19,c.r-c.b))*(.69+.31*rain);
  c*=mix(vec3f(1),mix(vec3f(.38,.62,.67),vec3f(.59,.79,.83),sunlit),haze);
  let fres=.0204+.9796*pow(1.-sat(dot(n,v)),5.)*(1.-.16*rain);
- var col=mix(through,c,min(.91-.08*rain,fres+.028+.014*rain)*(1.-.24*haze))*(1.-.089*shore);
+ var col=mix(through,c,min(.91-.08*rain,fres+.028+.014*rain+banks*(.026+.065*sat(dot(through-c,vec3f(.6,1.8,.6)))))*(1.-.24*haze))*(1.-.089*shore);
   // Soft, elongated surface highlights follow the existing surface normal and flow.
  let escape=smoothstep(.14,.94,path);
  // Intersecting flow trains are modulated by the free surface instead of

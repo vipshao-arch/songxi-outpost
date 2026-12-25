@@ -74,10 +74,16 @@ struct Transfer{@location(0)energy:vec4f,@location(1)fog:vec4f}
  let valley=1.-smoothstep(12.,54.,u.eye.y+dir.y*rayEnd);
  var optical=0.;var shaft=0.;var mist=0.;var edgeEnergy=0.;var amberFog=0.;
  let lattice=u.gridCenter.xyz;
+ let shadowOrigin=u.light*vec4f(u.eye.xyz,1.);
+ let shadowRay=u.light*vec4f(dir,0.);
  let drift=u.eye.w*vec2f(.19,.07)*u.env.x;
  for(var j=0;j<14;j++){
   let f=(f32(j)+.38+.24*seed)/14.;let len=f*(.34+.66*f)*d;
   let delta=(.34+1.32*f)*d/14.;
+  if(len<=2.7){
+    // No extinction here, but the direct shaft can contribute.
+    if(day<.01&&wet>.96){continue;}
+  }
   let q=u.eye.xyz+len*dir;
   let at=(q.xz-drift)*.021+q.y*vec2f(.0047,-.0081);
   let mass=field(at*1.31);
@@ -91,14 +97,14 @@ struct Transfer{@location(0)energy:vec4f,@location(1)fog:vec4f}
   let e=delta*smoothstep(2.7,10.,len)*rho;
   optical+=e;mist+=e*slab*exp(-optical);
   // Accumulate warm local illumination only in air reached before the visible surface.
-  if(len<49. && q.y<11.){
+  if(len<49. && q.y<11. && q.y> -9.){
     let coord=(q-lattice)/vec3f(94,30,94)+vec3f(.5,.24,.5);
     let light=textureSampleLevel(lanternField,sam,vec3f(coord.xy,clamp(coord.z,.003125,.996875)*(160./384.)),0).rgb;
     let flame=max(0.,light.r-1.54*light.b-.049);
     amberFog+=min(1.25,flame)*delta*exp(-optical)*(1.-smoothstep(.41,.50,max(abs(coord.x-.5),abs(coord.z-.5))));
   }
   if(len<59.){
-   let map=u.light*vec4f(q,1.);
+   let map=shadowOrigin+shadowRay*len;
    let oc=textureLoad(shadowMap,vec2i((map.xy*vec2f(.5,-.5)+.5)*vec2f(textureDimensions(shadowMap))),0);
    let lit=smoothstep(-.001,.001,oc-map.z)*(1.-smoothstep(.82,1.,max(abs(map.x),abs(map.y))));
    shaft+=delta*lit*(1.-smoothstep(8.,52.,len))*(.50+.81*cloud)*exp(-optical);
@@ -130,15 +136,15 @@ struct Transfer{@location(0)energy:vec4f,@location(1)fog:vec4f}
  let beam=amber*((.069+.43*pow(sun,5.))*shaft*.0128+(.217+.20*sun*sun+.19*pow(sun,6.))*edgeEnergy)*(.18+.82*day)*(1.-.69*wet);
  let night=1.-day;
  let groundMist=(1.-smoothstep(.7,5.8,(u.eye.xyz+p).y))*smoothstep(12.,47.,dist)*(1.-smoothstep(54.,109.,dist));
- let air=u.fog.rgb*(.484+.31*high+.165*low+.22*mist+.40*night*groundMist+.215*night*smoothstep(23.,56.,dist))*mix(vec3f(.94,1.11,1.19),vec3f(1),max(day,.87*wet));
+ let air=u.fog.rgb*(.454+.31*high+.161*low+.34*mist+.32*night*groundMist+.14*night*smoothstep(23.,56.,dist))*mix(vec3f(.94,1.11,1.19),vec3f(1),max(day,.87*wet));
  // Preserve near-field separation. Increase the cool, low layer beyond the tree line.
  let distanceBand=smoothstep(13.,45.,dist);
- let tr=exp(-optical*(.762+.062*wet+.154*night+.105*night*distanceBand)*(1.-.11*wet*low));
+ let tr=exp(-optical*(.762+.062*wet+.082*night+.135*night*distanceBand)*(1.-.11*wet*low));
  let horizonColor=u.fog.rgb*mix(vec3f(.67,.88,1.045),vec3f(.56,.74,.88),day)+amber*.054*pow(sun,7.);
  let scatter=mix(air*mix(vec3f(1.),vec3f(1.096,1.,.93),wet)*mix(vec3f(.903,1.06,1.018),vec3f(.755,1.069,1.14),.75*day+wet*.24),
     horizonColor,satD(.67*high+.16*low+.06*wet));
  let veil=vec3f(.048,.103,.127)*min(.29,mist)*(.45+.55*day);
- return Transfer(vec4f(energy/16.-(1.-exp(-horizon*.119*satD(1.-z/68.)))*rad(uv),z),vec4f(vec3f(1.,.544,.215)*amberFog*(.00132+.00214*wet+.00161*night)+beam+veil+(1.-tr)*scatter+backscatter,tr));
+ return Transfer(vec4f(energy/16.-(1.-exp(-horizon*.119*satD(1.-z/68.)))*rad(uv),z),vec4f(vec3f(1.,.544,.215)*amberFog*(.00132+.00214*wet+.00236*night)+beam+veil+(1.-tr)*scatter+backscatter,tr));
 }
 struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
 @fragment fn grade(a:Out)->Final{
@@ -158,7 +164,7 @@ struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
  }
  fog/=sum;radiance/=sum;
  let leak=clamp(radiance*.94,-.68*c,min(vec3f(.106),c*.49+.009));
- c+=leak*(.56+.93*sqrt(clamp(c,vec3f(0),vec3f(1))))*(1.-smoothstep(21.,45.,d))*textureLoad(hdr,pc,0).a;
+ c+=leak*(.59+.97*sqrt(clamp(c,vec3f(0),vec3f(1))))*(1.-smoothstep(21.,45.,d))*textureLoad(hdr,pc,0).a;
   let dir=vec2f(uv.x-.5,.5-uv.y)*vec2f(sz.x/sz.y,1.);
  if(z>.999998){
   let right=normalize(cross(vec3f(0,1,0),u.forward.xyz));let up=cross(u.forward.xyz,right);
@@ -192,7 +198,7 @@ struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
  let upper=smoothstep(52.,216.,d);let middle=smoothstep(17.,75.,d)*(1.-smoothstep(68.,144.,d));
  c*=mix(vec3f(1),vec3f(.77,.89,.99),.46*middle+.68*upper);
  c=c*fog.a+fog.rgb*curtain*mix(vec3f(1.),vec3f(1.19,1.16,1.11),mistSoft*mix(.58,1.,day));
- c+=u.fog.rgb*(1.-day)*(.048+.013*wet)*smoothstep(16.,40.,d)*(1.-smoothstep(68.,120.,d));
+ c+=u.fog.rgb*(1.-day)*(.029+.012*wet)*smoothstep(18.,43.,d)*(1.-smoothstep(68.,120.,d));
  c*=mix(vec3f(.908,1.015,1.094),vec3f(1.),max(day,.83*wet));
  let coord=reproj*vec4f(2.*uv.x-1.,1.-2.*uv.y,z,1.);
  let prevUV=coord.xy/coord.w*vec2f(.5,-.5)+.5;

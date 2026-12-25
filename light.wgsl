@@ -55,8 +55,8 @@ var<workgroup> candidates:array<atomic<u32>,4>;
  let aperture=vec3f(axis.x,.33*(exposed*(1.-shade)-gap),axis.y);
  let localDirection=aperture*.57;
  textureStore(volume,id+vec3u(0,0,160),vec4f(localDirection,power));
- let leafBounce=mix(vec3f(.009,.023,.034),vec3f(.121,.154,.102),u.sun.w);
- indirect=indirect*(1.-.25*shade)+shade*leafBounce*(.65+.94*scattered)*(.45+.55*openness);
+ let leafBounce=mix(vec3f(.009,.023,.034),vec3f(.094,.141,.096),u.sun.w);
+ indirect=indirect*(1.-.25*shade)+shade*leafBounce*(.52+1.16*scattered)*(.36+.64*openness);
  indirect+=vec3f(.012,.024,.034)*gap*(.30+.70*shade)*(.84+.16*u.sun.w);
  textureStore(volume,id,vec4f(vec3f(7.64,4.27,2.06)*power*(1.35-.92*u.sun.w)+indirect,
      .68*exposed*(1.-.60*shade)+.32*gap));
@@ -138,5 +138,5 @@ fn relay(@builtin(global_invocation_id) id:vec3u){
     second+=source.rgb*(.126+.29*clamp(source.rgb*3.7,vec3f(0),vec3f(1)));break;
   }
  }
- textureStore(volume,id+vec3u(0,0,320),vec4f(min(vec3f(.39),first.rgb+second*(1.79/14.)),first.a));
+ textureStore(volume,id+vec3u(0,0,320),vec4f(min(vec3f(.39),first.rgb+second*(1.96/14.)),first.a));
 }
