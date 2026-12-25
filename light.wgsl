@@ -61,10 +61,10 @@ var<workgroup> candidates:array<atomic<u32>,4>;
    for(var j=0;j<32;j++){
     let radius=.26+.12*f32(j);
     let du=dir*(radius/82.);
-    let uv=vec2i((xy+du)*4096.);
+    let uv=vec2i((xy+du)*vec2f(textureDimensions(sunZ)));
     let z=textureLoad(sunZ,uv,0);
     let dz=(q.z-z)*211.9;
-    let mid=(q.z-textureLoad(sunZ,vec2i((xy+du*.5)*4096.),0))*211.9;
+    let mid=(q.z-textureLoad(sunZ,vec2i((xy+du*.5)*vec2f(textureDimensions(sunZ))),0))*211.9;
     let ds=radius*radius+dz*dz;
     let light=textureLoad(lightMap,uv,0).rgb;
     let link=smoothstep(-.4,.06,mid-.5*dz);

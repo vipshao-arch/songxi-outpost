@@ -38,7 +38,7 @@ struct Out {@builtin(position)pos:vec4f,@location(0)p:vec3f,@location(1)n:vec3f,
 override rigid:bool=false;
 @vertex fn vs(v:In)->Out{
  let o=objs[v.id];var p=(o.m*vec4f(v.p.xyz,1)).xyz;let k=i32(mat.opt.x);
- let t=u.eye.w;let world=p.xz;
+ let t=u.eye.w;let world=p.xz;var clothNormal=vec3f(0);
  if(!rigid){
  if(k==47){
   if(world.y>96.){p.x+=3.7;p.z-=2.42;}
@@ -59,6 +59,15 @@ override rigid:bool=false;
   let weight=select(smoothstep(.035,.88,v.p.y),sat(1.-v.p.y)*select(.13,1.,mat.tint.w>1.),k==14);
   let s=amp*weight*(gust+.31*sin(t*3.48+dot(world,vec2f(.77,.57))+p.y*1.93))*u.env.x;
   p+=vec3f(s*u.breeze.x,-abs(s)*.19,s*u.breeze.y);
+  if(k==14&&mat.tint.w>1.5){
+    let hang=weight*weight*(2.-weight);
+    let fold=dot(root.xz,vec2f(.53,.31))+v.uv.x*12.+weight*5.8-3.82*t;
+    let normal=normalize((o.n*v.n.xyz).xyz);
+    let drive=min(1.7,u.env.x)*(.52+.48*swell);
+    let pleat=(.048*sin(fold)+.021*sin(2.17*fold+weight*3.))*hang;
+    p+=normal*(pleat*(.49+drive)) + vec3f(u.breeze.x,.34,u.breeze.y)*hang*drive*(.17+.08*sin(fold*.63));
+    clothNormal=normalize(o.m[0].xyz+vec3f(.00001))*hang*.27*cos(fold)*(.49+drive);
+  }
   let burst=u.lamps[108];let age=t-burst.z;
   if(age>=0.&&age<.82){
     let rush=mix(world,root.xz,select(.83,.13,crown||length(o.m[0].xyz)>5.))-burst.xy;
@@ -70,7 +79,7 @@ override rigid:bool=false;
   }
  }
  }
- var a:Out;a.pos=u.vp*vec4f(p,1);a.p=p;a.n=normalize((o.n*v.n.xyz).xyz);a.uv=v.uv;a.c=v.c;if(k==15){a.c=vec4f(p-o.m[3].xyz,dot(o.m[3].xz,vec2f(.379,.291)));}if(k==28){a.c=vec4f(p-o.m[3].xyz,p.y-o.m[3].y);}if(k==8){a.c.a=o.n[0].w;}return a;
+ var a:Out;a.pos=u.vp*vec4f(p,1);a.p=p;a.n=normalize((o.n*v.n.xyz).xyz+clothNormal);a.uv=v.uv;a.c=v.c;if(k==15){a.c=vec4f(p-o.m[3].xyz,dot(o.m[3].xz,vec2f(.379,.291)));}if(k==28){a.c=vec4f(p-o.m[3].xyz,p.y-o.m[3].y);}if(k==8){a.c.a=o.n[0].w;}return a;
 }
 fn cut(k:i32,q:vec2f){
  if(k==2||k==34){if(textureSampleBias(alpha,sam,q,.25).r<.345){discard;}}
@@ -342,6 +351,10 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
    var dye=select(vec3f(.54,.258,.043),vec3f(.016,.155,.185),mat.tint.w==3.);
    if(mat.tint.w==4.){dye=vec3f(.222,.021,.027);}
    albedo=mix(dye,a.c.rgb,smoothstep(.05,.26,a.c.g))*(.89+.1*cos(a.uv.x*21.));
+   let hem=min(a.uv.x,1.-a.uv.x);
+   let trim=1.-smoothstep(.003,.004+min(.018,fwidth(hem)),abs(hem-.031));
+   albedo=mix(albedo,vec3f(.505,.303,.111),trim*.63);
+   rough=.81;
    if(dot(n,v)<0.){n=-n;} sub=.48;
   }normalPower=0.;}
  else if(k==15){
@@ -436,12 +449,18 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
  let light=textureSampleLevel(grid,clampSam,fieldUV(gridUV,0.),0.);
  let fade=1.-smoothstep(.42,.5,max(abs(gridUV.x-.5),abs(gridUV.z-.5)));
  let aperture=dot(n,axisLight.xyz)*fade;
- let canopyOpen=mix(.49,light.a,fade);
- let access=sat(.244+.851*canopyOpen+.68*aperture+.09*sub);
+ let canopyOpen=mix(.46,light.a,fade);
+ let access=sat(.273+1.018*canopyOpen+.93*aperture+.135*sub);
  let sky=u.sky.rgb*mix(vec3f(.38,.35,.32),vec3f(.99,1.06,1.14),sat(.44+n.y*.56))*(.41+.53*access);
- let orient=clamp(1.+1.41*aperture,.21,2.08);
+ let orient=clamp(1.+1.45*aperture,.17,2.04);
  let bounceFade=1.-smoothstep(13.,20.,length(u.foot.xyz-p));
- let lam=light.rgb*fade*mix(1.,orient,(.28+.48*bounceFade)*(.68+.32*day))*(1.-.72*smoothstep(.006,.1,axisLight.w));
+ // Sun/sky bounce has an angular moment. Separate the isotropic lamp term
+ // before applying it so moving limbs never invert the lantern falloff.
+ let diffuseGI=max(vec3f(0.),light.rgb-vec3f(7.64,4.27,2.06)*axisLight.w*(1.35-.92*day));
+ let lam=(diffuseGI*mix(1.,orient,.48+.52*bounceFade)*mix(1.12,select(1.37,1.68,k==8),day)
+     +(light.rgb-diffuseGI)*(1.-.72*smoothstep(.006,.1,axisLight.w)))*fade;
+ let gapLight=(1.-shadeV)*(.31+.69*canopyOpen)*day*(1.-.82*wet)*fade;
+ let filtered=diffuseGI*vec3f(.62,.78,.46)*gapLight*(.55+.45*orient);
  let amber=max(0.,lam.r-1.21*lam.b);
  let back=pow(sat(dot(v,-l)),4.);
  let lit=sunCol*shadeV*(dl+sub*(sat(-dot(n,l))*.64+(.078+.78*back)*(.56+.44*abs(dot(n,l))))) *select(1.,.69,leaf);
@@ -455,7 +474,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
  albedo*=1.-.28*damp;
  let sp=pow(sat(dot(n,h)),mix(136.,6.,rough*rough));
  let softNight=vec3f(.034,.051,.070)*(.49+.51*access)*(1.-day)*(.60+.4*ao);
- var col=albedo*((sky+bounce+lam+softNight)*occ*contour+lit)+(.018+sheen*.115+damp*.044)*sunCol*sp*shadeV*(1.-submerged);
+ var col=albedo*((sky+bounce+lam+filtered+softNight)*occ*contour+lit)+(.018+sheen*.115+damp*.044)*sunCol*sp*shadeV*(1.-submerged);
  if(k==4||k==23){
    // Porous wet band just above water. Under water the interface carries the highlights.
    let band=1.-smoothstep(.008,.29,p.y+3.36+.044*(a.c.x-.5));
@@ -494,7 +513,9 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
    col+=albedo*(vec3f(.73,.82,.32)*(.08+.11*ao+1.53*scatter+.14*sunEdge)*day+sky*.61+lam*.54)*sub;
    col*=mix(vec3f(.662,.625,.59),vec3f(1.245,1.132,.972),sunEdge);
   col+=albedo*vec3f(.128,.187,.224)*(1.-day)*(.38+.62*access);
-   col+=vec3f(.13,.19,.048)*scatter*sub*(.25+.75*albedo.g)*day*(1.-.75*wet);
+   let thinVeins=sub*smoothstep(.36,.59,sub);
+   col+=albedo*vec3f(1.04,1.23,.71)*thinVeins*(sunCol*shadeV*(.044+.52*scatter)+diffuseGI*fade*.66);
+   col+=vec3f(.13,.19,.048)*scatter*sub*(.28+.82*albedo.g)*day*(1.-.75*wet);
  }
  if(k==14&&mat.tint.w>1.5){col+=albedo*(.071+.297*(1.-day))*(.61+.39*access);}
  if(!leaf&&k!=8){col+=skySpec*mix(.16,1.,1.-rough)*ao*(.47+.53*shadeV);}
@@ -539,9 +560,9 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
        let att=1.-r2/17.;
        let cloth=mix(.32,1.,sat(dot(ld,n)));
        let scatter=highlight(n,v,ld,normalize(ld+v),sqrt(rough*rough+.066/(r2+.4)),.041);
-       let pulse=.986+.022*sin(t*3.04+dot(emitter.xz,vec2f(.379,.291)));
+       let pulse=.992+.019*sin(t*3.04+dot(emitter.xz,vec2f(.379,.291)));
        let strength=emitter.w*att*att*pulse*(1.-.72*day)/(r2+.33);
-       col+=vec3f(1.,.543,.213)*strength*(albedo*(.082*ao+.45*cloth)+min(.23,scatter)*(.62+.89*damp))*(1.-smoothstep(84.,105.,dist));
+       col+=vec3f(1.,.543,.213)*strength*(albedo*(.093*ao+.49*cloth)+min(.23,scatter)*(.62+1.44*damp))*(1.-smoothstep(84.,105.,dist));
      }
    }
  }
@@ -577,7 +598,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let roughMip=clamp(.39+1.28*(1.-pool)+.45*wet+.38*sat(length(fwidth(shift))*170.),0.,2.);
   let reflected=textureSampleLevel(refl,clampSam,uvp,roughMip).rgb;
   let nv=sat(dot(v,n));
-  let factor=.211+.383*pow(1.-nv,3.);
+  let factor=.219+.39*pow(1.-nv,3.);
   let sheenSky=vec3f(.011,.015,.022)*(.5+day);
   let reach=pool*.82*(1.-smoothstep(21.,40.,dist))*(1.-smoothstep(.08,.61,abs(p.y-u.env.w)));
   col=mix(col,col*.69+factor*(reflected*vec3f(1.28,1.22,1.16)+sheenSky)*ao+vec3f(.035,.059,.085)*length(wave)*u.foot.w+vec3f(.18,.24,.26)*length(stepSlope),reach);
@@ -630,7 +651,7 @@ fn rotate(q:vec2f)->vec2f{return vec2f(.57*q.x-.822*q.y,.822*q.x+.57*q.y);}
  let packet=q+drift*.21+eddy*.31+.063*vec2f(sin(q.y*2.5+t*1.2),cos(q.x*1.9+t*.77));
  let k0=vec2f(3.74,9.68);let k1=vec2f(-8.37,5.41);
  let trains=normalize(k0)*sin(dot(packet,k0)+t*4.38)+normalize(k1)*.65*cos(dot(packet,k1)+t*3.72+drift.g);
- var slope=cap*(.132+.125*disruption)+trains*(.026+.034*wake)*(.91+eddy.x*.47);
+ var slope=cap*(.113+.116*disruption)+trains*(.026+.034*wake)*(.91+eddy.x*.47);
  let slip=dot(packet,vec2f(3.21,7.68))+t*3.37;
  let bankPhase=sep*13.6-t*3.12+drift.r*5.+eddy.g*4.+1.4*sin(slip*.42);
  let jet=sin(bankPhase);let wash=exp(-2.73*sep)*smoothstep(.08,.78,pressure+abs(shear)*.21);
@@ -638,8 +659,8 @@ fn rotate(q:vec2f)->vec2f{return vec2f(.57*q.x-.822*q.y,.822*q.x+.57*q.y);}
  slope+=sn*(.009+.067*pool)*jet*exp(-3.*sep);
  let wave=textureSampleLevel(swell,clampSam,(q-vec2f(29.,40.8))/vec2f(24.,144.),0.);
  let pulse=length(wave.zw)*.46;
- let spray=smoothstep(.025,.17,abs(wave.y)+pulse)*(.25+.45*b.g);
- slope+=wave.zw*.79+.075*rain*(ripples(q*1.5,t)+.62*ripples(q.yx*2.04,t*1.3).yx);
+ let spray=smoothstep(.018,.145,abs(wave.y)+pulse)*(.25+.45*b.g);
+ slope+=wave.zw*.91+.061*rain*(ripples(q*1.5,t)+.62*ripples(q.yx*2.04,t*1.3).yx);
  let n=normalize(vec3f(slope.x,1,slope.y));let dist=distance(eye,p);
  let projected=vec2f(dot(vec2f(u.vp[0].x,u.vp[2].x),slope),-dot(vec2f(u.vp[0].y,u.vp[2].y),slope))*.60;
  let reach=smoothstep(.002,.136,h);
@@ -650,15 +671,15 @@ fn rotate(q:vec2f)->vec2f{return vec2f(.57*q.x-.822*q.y,.822*q.x+.57*q.y);}
  let raw=textureSampleLevel(scene,clampSam,uv+off,0).rgb;
  let bottom=mix(raw,textureSampleLevel(scene,clampSam,uv,0).rgb,.12+.21*sat(length(fwidth(off))*318.));
  let path=min(h,max(.045,a.bank.w+.042)/max(.16,v.y));
- let trans=exp(-vec3f(.954,.435,.379)*min(path,5.));
+ let trans=exp(-vec3f(1.04,.46,.398)*min(path,5.));
  let sunlit=vis(p,vec3f(0,1,0));let tint=mix(vec3f(.19,.31,.56),vec3f(1),u.sun.w)*(1.-.58*rain);
  let caustic=smoothstep(.39,.78,cell((q-v.xz*path*.59)*.31+vec2f(.016,.021)*t+drift*.052).a)*smoothstep(.08,.38,path)*(1.-smoothstep(.43,1.21,path))*sunlit*u.sun.w*(1.-rain*.96);
- let bed=bottom*vec3f(.94,.989,1.016)/(1.+.49*bottom);
+ let bed=bottom/(1.+.64*bottom);
  // Sediment scatter fills the sunlit water column. Fade at the shore, preserve sky reflection at grazing angles.
  let volumeLight=(.095+.905*sunlit)*u.sun.w*(1.-rain*.87)*smoothstep(.09,1.15,path);
  let skyWindow=smoothstep(.26,.79,1.-v.y)*(.83+.17*m.r);
  let clearSky=vec3f(.049,.081,.107)*skyWindow;
- let through=bed*trans*(1.+.072*caustic)+(1.-trans)*vec3f(.015,.072,.067)*(.52+.448*sunlit)*tint
+ let through=bed*trans*(1.+.056*caustic)+(1.-trans)*vec3f(.015,.072,.067)*(.52+.448*sunlit)*tint
              +(vec3f(.002,.009,.012)+clearSky)*volumeLight;
  let sheenBand=smoothstep(.12,.94,path)*(.035+.045*sunlit)*(1.-rain*.87);
  
@@ -667,7 +688,7 @@ fn rotate(q:vec2f)->vec2f{return vec2f(.57*q.x-.822*q.y,.822*q.x+.57*q.y);}
  let margin=smoothstep(.001,.042,min(band.x,band.y));
  let mirrored=clamp(planeUV+projected*vec2f(.62,1.)*(.069+.021*rain)*margin,vec2f(.002),vec2f(.998));
  // Pre-filter the reflected HDR image before sampling it. Preserve subpixel highlights.
- let level=1.37+1.12*rain+smoothstep(.03,.23,length(fwidth(n)));
+ let level=1.04+.99*rain+smoothstep(.03,.23,length(fwidth(n)));
  var c=textureSampleLevel(refl,clampSam,mirrored,min(3.,level)).rgb;
  c=mix(vec3f(.075,.154,.179)*tint,c,(1.-smoothstep(31.,43.,dist))*margin);
  c*=mix(vec3f(.93,.975,1.),vec3f(.975),rain);
@@ -675,7 +696,7 @@ fn rotate(q:vec2f)->vec2f{return vec2f(.57*q.x-.822*q.y,.822*q.x+.57*q.y);}
  let haze=(1.-smoothstep(.095,.56,abs(v.y)))*(1.-smoothstep(.012,.19,c.r-c.b))*(.69+.31*rain);
  c*=mix(vec3f(1),mix(vec3f(.38,.62,.67),vec3f(.59,.79,.83),sunlit),haze);
  let fres=.0204+.9796*pow(1.-sat(dot(n,v)),5.)*(1.-.16*rain);
- var col=mix(through,c,min(.91-.08*rain,fres+.028+.014*rain)*(1.-.24*haze))*(1.-.089*shore);
+ var col=mix(through,c,min(.91-.08*rain,fres+.034+.026*rain)*(1.-.24*haze))*(1.-.089*shore);
   // Soft, elongated surface highlights follow the existing surface normal and flow.
  let escape=smoothstep(.14,.94,path);
  // Intersecting flow trains are modulated by the free surface instead of
@@ -697,7 +718,7 @@ fn rotate(q:vec2f)->vec2f{return vec2f(.57*q.x-.822*q.y,.822*q.x+.57*q.y);}
  let churning=exp(-sep*5.9)*smoothstep(.13,.71,pressure)+.52*pool*pool+.58*smoothstep(.24,.91,wake)*strand;
  let foam=sat((churning*(.114+.886*fragments)*(.2+.8*cells)+wash*.31*fragments+abs(pulse)*1.21+spray*.48)*smoothstep(.009,.087,h)*(1.-smoothstep(19.,48.,dist)));
  col+=vec3f(.378,.33,.26)*pow(sat(dot(n,normalize(v+u.sun.xyz))),320.)*sunlit*u.sun.w*(1.-.81*rain);
- col=mix(col,vec3f(.471,.563,.548)*(.36+.76*sunlit)*tint+through*.24,min(.76,foam*.67));
+ col=mix(col,vec3f(.471,.563,.548)*(.36+.76*sunlit)*tint+through*.24,min(.76,foam*.83));
  let wetEdge=smoothstep(.003,.123+.047*drift.x,h);
  // Shore receives a narrow sky sheen instead of a continuous bright rim.
  col+=vec3f(.021,.027,.029)*sunlit*tint*exp(-h*5.)*(.36+.64*b.g);

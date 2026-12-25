@@ -11,3 +11,6 @@ main{width:min(88vw,560px)}
 h1{font-size:min(12vw,9vh);letter-spacing:.2em;padding-left:.2em;color:#fff4d6;margin-bottom:.22em}
 .req,#status{font:13px/1.85 system-ui;color:#b6c3bc}
 progress{display:block;width:80%;height:3px;accent-color:#d8af66;margin:22px auto 12px}
+.req a{color:#e8c283;text-underline-offset:4px;line-height:2.7}#quality{position:fixed;bottom:1.2%;left:50%;transform:translateX(-50%);font:12px system-ui;color:#fff2ce;background:#0a171abb;padding:4px 10px;pointer-events:none}@media(max-height:450px){main h1{margin-top:0!important}progress{margin:8px auto}}
+
+#turn{display:none}@media(pointer:coarse) and (orientation:portrait){#intro[hidden]~#turn{display:block;position:fixed;z-index:4;top:12%;width:100%;text-align:center;color:#f7daa1;background:#09151ec9;padding:14px 2px;pointer-events:none;font:14px system-ui}}

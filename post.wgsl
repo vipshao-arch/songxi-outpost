@@ -99,7 +99,7 @@ struct Transfer{@location(0)energy:vec4f,@location(1)fog:vec4f}
   }
   if(len<59.){
    let map=u.light*vec4f(q,1.);
-   let oc=textureLoad(shadowMap,vec2i((map.xy*vec2f(.5,-.5)+.5)*4096.),0);
+   let oc=textureLoad(shadowMap,vec2i((map.xy*vec2f(.5,-.5)+.5)*vec2f(textureDimensions(shadowMap))),0);
    let lit=smoothstep(-.001,.001,oc-map.z)*(1.-smoothstep(.82,1.,max(abs(map.x),abs(map.y))));
    shaft+=delta*lit*(1.-smoothstep(8.,52.,len))*(.50+.81*cloud)*exp(-optical);
    edgeEnergy+=e*lit*exp(-optical);
@@ -130,13 +130,15 @@ struct Transfer{@location(0)energy:vec4f,@location(1)fog:vec4f}
  let beam=amber*((.069+.43*pow(sun,5.))*shaft*.0128+(.217+.20*sun*sun+.19*pow(sun,6.))*edgeEnergy)*(.18+.82*day)*(1.-.69*wet);
  let night=1.-day;
  let groundMist=(1.-smoothstep(.7,5.8,(u.eye.xyz+p).y))*smoothstep(12.,47.,dist)*(1.-smoothstep(54.,109.,dist));
- let air=u.fog.rgb*(.505+.30*high+.164*low+.22*mist+(.41-.039*wet)*night*groundMist+.215*night*smoothstep(23.,56.,dist))*mix(vec3f(.94,1.11,1.19),vec3f(1),max(day,.87*wet));
- let tr=exp(-optical*(.789+.064*wet+.158*night)*(1.-.102*wet*low));
+ let air=u.fog.rgb*(.484+.31*high+.165*low+.22*mist+.40*night*groundMist+.215*night*smoothstep(23.,56.,dist))*mix(vec3f(.94,1.11,1.19),vec3f(1),max(day,.87*wet));
+ // Preserve near-field separation. Increase the cool, low layer beyond the tree line.
+ let distanceBand=smoothstep(13.,45.,dist);
+ let tr=exp(-optical*(.762+.062*wet+.154*night+.105*night*distanceBand)*(1.-.11*wet*low));
  let horizonColor=u.fog.rgb*mix(vec3f(.67,.88,1.045),vec3f(.56,.74,.88),day)+amber*.054*pow(sun,7.);
  let scatter=mix(air*mix(vec3f(1.),vec3f(1.096,1.,.93),wet)*mix(vec3f(.966,1.049,1.124),vec3f(.78,1.078,1.274),.75*day+wet*.24),
     horizonColor,satD(.67*high+.16*low+.06*wet));
  let veil=vec3f(.048,.103,.127)*min(.29,mist)*(.45+.55*day);
- return Transfer(vec4f(energy/16.-min(.16,horizon*.048)*rad(uv),z),vec4f(vec3f(1.,.492,.153)*amberFog*(.00075+.0012*wet+.001*night)+beam+veil+(1.-tr)*scatter+backscatter,tr));
+ return Transfer(vec4f(energy/16.-min(.16,horizon*.048)*rad(uv),z),vec4f(vec3f(1.,.544,.215)*amberFog*(.00083+.00149*wet+.00135*night)+beam+veil+(1.-tr)*scatter+backscatter,tr));
 }
 struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
 @fragment fn grade(a:Out)->Final{
@@ -156,7 +158,7 @@ struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
  }
  fog/=sum;radiance/=sum;
  let leak=clamp(radiance*.94,-.42*c,min(vec3f(.106),c*.49+.009));
- c+=leak*(.49+.92*sqrt(clamp(c,vec3f(0),vec3f(1))))*(1.-smoothstep(21.,45.,d))*textureLoad(hdr,pc,0).a;
+ c+=leak*(.56+.93*sqrt(clamp(c,vec3f(0),vec3f(1))))*(1.-smoothstep(21.,45.,d))*textureLoad(hdr,pc,0).a;
   let dir=vec2f(uv.x-.5,.5-uv.y)*vec2f(sz.x/sz.y,1.);
  if(z>.999998){
   let right=normalize(cross(vec3f(0,1,0),u.forward.xyz));let up=cross(u.forward.xyz,right);
@@ -188,7 +190,7 @@ struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
  let mistSoft=smoothstep(7.,29.,d);
  c*=mix(vec3f(1.),vec3f(.998,.988,.984),day*(1.-wet));
  let upper=smoothstep(52.,216.,d);let middle=smoothstep(17.,75.,d)*(1.-smoothstep(68.,144.,d));
- c*=mix(vec3f(1),vec3f(.77,.89,.99),.46*middle+.76*upper);
+ c*=mix(vec3f(1),vec3f(.77,.89,.99),.46*middle+.68*upper);
  c=c*fog.a+fog.rgb*curtain*mix(vec3f(1.),vec3f(1.19,1.16,1.11),mistSoft*mix(.58,1.,day));
  c+=u.fog.rgb*(1.-day)*(.048+.013*wet)*smoothstep(16.,40.,d)*(1.-smoothstep(68.,120.,d));
  c*=mix(vec3f(.908,1.015,1.094),vec3f(1.),max(day,.83*wet));
@@ -208,13 +210,6 @@ struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
  c=smoothed;
  c+=textureSampleLevel(glow,sam,uv,0).rgb;
  c+=clamp(detail*.124,vec3f(-.016),vec3f(.021));
- if(wet>.01){
-  for(var i=0;i<3;i++){
-   let k=f32(i);let q=(uv+vec2f(.083*uv.y,0))*vec2f(304.,27.)/(1.+k*.46)-vec2f(0,u.eye.w*(11.+k*2.));
-   let cell=floor(q);let r=hash(cell*1.02);let v=fract(q)-.5;
-   c+=vec3f(.104,.132,.169)*max(0.,1.-abs(v.x)*6.)*max(0.,1.-abs(v.y)*4.7)*select(0.,1.,r>1.-wet*.028)*satD(d/(3.+3.*k));
-  }
- }
  c=max(c-vec3f(.0049,.0053,.005),vec3f(.00005));c=mix(vec3f(dot(c,vec3f(.22,.71,.07))),c,1.012);c*=1.-.485*dot(uv-.5,uv-.5);
  c*=mix(vec3f(1.063,1.,.927),vec3f(1.046,1.,.945),day)*(.88+.21*smoothstep(.01,.26,dot(c,vec3f(.22,.7,.08))));
  // Soft shoulder in linear light. Interpolate tone curves, never display-space values.
@@ -243,12 +238,42 @@ struct Halo{@builtin(position)pos:vec4f,@location(0)disc:vec2f,@location(1)power
   let z=textureLoad(depth,clamp(vec2i(screen+d*w),vec2i(0),dims-1),0);
   visibility+=smoothstep(-.86,-.24,.08/(1.00019-z)-clip.w)/9.;
  }
- let size=1.57+.038*clip.w+.16*u.foot.w;
+ let size=1.57+.038*clip.w+.29*u.foot.w;
  let pos=clip.xy+offset*size*vec2f(f32(dims.y)/f32(dims.x),1.);
- let power=visibility*(.19+.81*(1.-u.sun.w))*(1.-.084*u.foot.w)*(.68+.036*l.w)*(.98+.023*sin(l.z*7.+u.eye.w*3.7))*(1.-smoothstep(72.,133.,clip.w));
+ let power=visibility*(.18+.91*(1.-u.sun.w))*(1.+.13*u.foot.w)*(.68+.036*l.w)*(.98+.023*sin(l.z*7.+u.eye.w*3.7))*(1.-smoothstep(72.,133.,clip.w));
  return Halo(vec4f(pos,clip.zw),offset,power);
 }
 @fragment fn haloFs(v:Halo)->@location(0)vec4f{
  let d=length(v.disc);
  return vec4f(vec3f(.987,.604,.31)*v.power*(.24+.76*smoothstep(0.,.207,d))*( .067*exp(-17.*d)+.191*exp(-5.1*d)+.064*exp(-3.62*d))*(1.-smoothstep(.54,1.,d)),0.);
+}
+// A column recycles only at its upper and lower boundary. Rain is shaded after temporal resolve.
+@group(0) @binding(13) var awning:texture_depth_2d;
+struct Drop{@builtin(position) pos:vec4f,@location(0) uv:vec2f,@location(1) power:f32}
+@vertex fn rainVs(@builtin(instance_index)id:u32,@builtin(vertex_index)corner:u32)->Drop{
+ let seed=fract(vec3f(f32(id+17u))*vec3f(.754877666,.569840296,.369858));
+ let k=fract(seed.x*37.73+seed.z*23.2+seed.y*51.813);
+ let speed=10.8+k*5.8;
+ let t=u.eye.w;
+ let delta=(fract((seed*vec3f(38.,17.,38.)-vec3f(0,t*speed,0)-u.eye.xyz)/vec3f(38.,17.,38.))-.5)*vec3f(38.,17.,38.);
+ var p=u.eye.xyz+delta;
+ let push=u.breeze.xy*min(2.8,u.env.x)*(.09+.09*k);
+ p+=vec3f(push.x,0.,push.y)*(-p.y);
+ let roof=textureLoad(awning,vec2i(((p.xz-vec2f(0,110))*vec2f(1,-1)/256.+.5)*2048.),0);
+ let clip=u.vp*vec4f(p,1.);
+ let visible=smoothstep(.87,2.8,clip.w)*(1.-smoothstep(11.,18.5,length(delta)))*(1.-smoothstep(6.6,8.45,abs(delta.y)))*smoothstep(-.0002,.0006,roof-(.75-p.y/160.));
+ if(visible<.001){return Drop(vec4f(-2.,0.,0.,1.),vec2f(0),0.);}
+ let tail=u.vp*vec4f(push.x,-1.,push.y,0.);
+ let screen=vec2f(textureDimensions(depth));
+ let bend=normalize((tail.xy-clip.xy*tail.w/clip.w)*screen+vec2f(.00001));
+ let uv=vec2f(f32(corner%2u)*2.-1.,f32(corner/2u));
+ var pos=clip+(uv.y-.5)*tail*(.13+.17*k);
+ pos=vec4f(pos.xy+uv.x*vec2f(bend.y,-bend.x)*pos.w/screen*(1.49+2.9/(1.+clip.w)),pos.zw);
+ return Drop(pos,uv,visible*(.12+.31*k)*(.47+.53*u.foot.w));
+}
+@fragment fn rainFs(a:Drop)->@location(0)vec4f{
+ let z=textureLoad(depth,vec2i(a.pos.xy),0);
+ let front=smoothstep(-.03,.12,.08001524/(1.0001905-z)-1./a.pos.w);
+ let fade=(1.-abs(a.uv.x))*smoothstep(0.,.32,a.uv.y)*(1.-smoothstep(.68,1.,a.uv.y));
+ return vec4f(mix(vec3f(.52,.65,.78),vec3f(.84,.9,.94),u.sun.w),a.power*fade*front);
 }
