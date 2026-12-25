@@ -219,7 +219,7 @@ struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
  c=mix(c*(1.+c*.12)/(1.+c*.74),film*mesopic,.23+.047*day);
  // Match the black floor by ambient light. Keep atmospheric depth in the mid distance.
  let airLight=smoothstep(10.,32.,d);
- let toe=mix(.009,.003,day);
+ let toe=mix(.007,.002,day);
  let lift=mix(toe,mix(.034,.041,day),airLight);
  // Film response measured against the daytime canopy and wet road.
  // Keep distant in-scattering and legibility of blue-black shadows.
@@ -228,7 +228,7 @@ struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
  let local=1.-airLight;
  let shade=(1.-smoothstep(.011,.102,energy))*local;
  let responseRGB=vec3f(1.,1.,1.045+.048*airLight)
-     *mix(1.,.691-.133*day-.14*wet,shade)
+     *mix(1.,.657-.108*day-.193*wet,shade)
      *(1.+.12*airLight*smoothstep(.12,.36,energy));
  let print=pow(positive*responseRGB,vec3f(.514));
  out.display=vec4f(print+lift,1);return out;
@@ -250,15 +250,15 @@ struct Halo{@builtin(position)pos:vec4f,@location(0)disc:vec2f,@location(1)power
  }
  let moisture=u.foot.w;
  let far=smoothstep(14.,54.,clip.w);
- let size=(1.48+.017*clip.w+.29*moisture)*(1.+.32*far*moisture);
+ let size=(1.39+.013*clip.w+.24*moisture)*(1.+.22*far*moisture);
  let pos=clip.xy+offset*size*vec2f(f32(dims.y)/f32(dims.x),1.);
- let power=visibility*exp(-clip.w*(.006+.005*moisture))*(.18+.91*(1.-u.sun.w))*(1.+.13*u.foot.w)*(.68+.036*l.w)*(.98+.023*sin(l.z*7.+u.eye.w*3.7))*(1.-smoothstep(72.,133.,clip.w));
+ let power=visibility*exp(-clip.w*(.005+.006*moisture))*(1.+.12*far)*(.18+.91*(1.-u.sun.w))*(1.+.13*u.foot.w)*(.68+.036*l.w)*(.98+.023*sin(l.z*7.+u.eye.w*3.7))*(1.-smoothstep(72.,133.,clip.w));
  return Halo(vec4f(pos,clip.zw),offset,power);
 }
 @fragment fn haloFs(v:Halo)->@location(0)vec4f{
  let d=length(v.disc);
- let core=vec3f(1.,.71,.36)*(.169*exp(-20.*d)+.145*exp(-9.6*d));
- let haze=vec3f(.97,.438,.148)*(.064+.022*u.foot.w)*exp(-4.5*d);
+ let core=vec3f(1.,.799,.465)*(.324*exp(-27.*d)+.135*exp(-10.6*d));
+ let haze=vec3f(.964,.593,.265)*(.046+.019*u.foot.w)*exp(-4.14*d);
  return vec4f(v.power*(core+haze)*(1.-smoothstep(.55,1.,d)),0.);
 }
 // A column recycles only at its upper and lower boundary. Rain is shaded after temporal resolve.
