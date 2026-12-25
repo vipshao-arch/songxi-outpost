@@ -64,6 +64,7 @@ var<workgroup> candidates:array<atomic<u32>,4>;
 // Near irradiance and its first angular moment share the tail of the lamp volume.
 // Reprojection is exact because translations are quantized to whole cells.
 @group(0) @binding(6) var oldFlux:texture_3d<f32>;
+@group(0) @binding(7) var staticZ:texture_depth_2d;
 override taps:u32=64u;
 @compute @workgroup_size(4,4,4)
 fn nearField(@builtin(global_invocation_id) id:vec3u){
@@ -77,14 +78,18 @@ fn nearField(@builtin(global_invocation_id) id:vec3u){
    let radius=.091+3.405*f32(j)/f32(taps);
    let du=dir*radius/82.;
    let pos=vec2i((pix+du)*sz);
-   let dz=(textureLoad(sunZ,pos,0)-proj.z)*211.9;
+   // Colour and source depth come from the same static reflector. Moving
+   // occluders can block incident light, but must not move a virtual source.
+   let depth=textureLoad(staticZ,pos,0);
+   let dz=(depth-proj.z)*211.9;
+   let skyLight=smoothstep(-.28,.065,(textureLoad(sunZ,pos,0)-depth)*211.9);
    let mid=(textureLoad(sunZ,vec2i((pix+du*.5)*sz),0)-proj.z)*211.9-.5*dz;
    let gate=(textureLoad(sunZ,vec2i((pix+du*.79)*sz),0)-proj.z)*211.9-.79*dz;
    let vis=mix(.074,1.,smoothstep(-.52,-.109,min(mid,gate)));
    let ds=radius*radius+dz*dz;
    let inv=inverseSqrt(.001+ds);
    let val=textureLoad(lightMap,pos,0).rgb;
-   let energy=val*val*(vis*max(0.,dz*inv)*radius*max(0.,1.-ds/23.)/(.081+ds));
+   let energy=val*val*(.122+.878*skyLight)*(vis*max(0.,dz*inv)*radius*max(0.,1.-ds/23.)/(.081+ds));
    sum+=energy;
    incoming+=vec3f(dir.x*radius,-dir.y*radius,dz)*inv*dot(energy,weights);
    dir=vec2f(-.73737*dir.x-.67549*dir.y,.67549*dir.x-.73737*dir.y);
@@ -99,6 +104,39 @@ fn nearField(@builtin(global_invocation_id) id:vec3u){
    flux=mix(flux,clamp(old,flux-.05,flux+.05),reuse);
    axis=mix(axis,prior,reuse);
  }
- textureStore(volume,id+vec3u(0,0,320),vec4f(flux,1));
+ let surface=1.-smoothstep(.22,.55,abs(textureLoad(staticZ,vec2i(pix*sz),0)-proj.z)*211.9);
+ textureStore(volume,id+vec3u(0,0,320),vec4f(flux,surface));
  textureStore(volume,id+vec3u(64,0,320),vec4f(axis,1));
+}
+// Fibonacci directions and distances follow Irradiance.Resolve. The desktop
+// lattice is local, so the ray stops when it leaves the 24 m cache.
+const rays=array<vec3f,14>(vec3f(0.00000,0.92857,0.37115),
+ vec3f(0.41785,0.78571,-0.45613),
+ vec3f(-0.76305,0.64286,0.06697),
+ vec3f(0.68728,0.50000,0.52692),
+ vec3f(-0.16269,0.35714,-0.91977),
+ vec3f(-0.52426,0.21429,0.82416),
+ vec3f(0.96325,0.07143,-0.25894),
+ vec3f(-0.88518,-0.07143,-0.45973),
+ vec3f(0.33507,-0.21429,0.91750),
+ vec3f(0.35639,-0.35714,-0.86338),
+ vec3f(-0.78439,-0.50000,0.36706),
+ vec3f(0.73088,-0.64286,0.22925),
+ vec3f(-0.31017,-0.78571,-0.53521),
+ vec3f(-0.07969,-0.92857,0.36250));
+@compute @workgroup_size(4,4,4)
+fn relay(@builtin(global_invocation_id) id:vec3u){
+ let first=textureLoad(oldFlux,id,0);
+ var second=vec3f(0.);
+ for(var j=0;j<14;j++){
+  let direction=rays[j]/.375;
+  for(var k=1;k<8;k++){
+    let q=vec3i(floor(vec3f(id)+.5+direction*(.42+.65*f32(k))));
+    if(any(q<vec3i(0))||any(q>=vec3i(64,32,64))){break;}
+    let source=textureLoad(oldFlux,q,0);
+    if(source.a<.35){continue;}
+    second+=source.rgb*(.126+.29*clamp(source.rgb*3.7,vec3f(0),vec3f(1)));break;
+  }
+ }
+ textureStore(volume,id+vec3u(0,0,320),vec4f(min(vec3f(.39),first.rgb+second*(1.79/14.)),first.a));
 }

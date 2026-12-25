@@ -135,10 +135,10 @@ struct Transfer{@location(0)energy:vec4f,@location(1)fog:vec4f}
  let distanceBand=smoothstep(13.,45.,dist);
  let tr=exp(-optical*(.762+.062*wet+.154*night+.105*night*distanceBand)*(1.-.11*wet*low));
  let horizonColor=u.fog.rgb*mix(vec3f(.67,.88,1.045),vec3f(.56,.74,.88),day)+amber*.054*pow(sun,7.);
- let scatter=mix(air*mix(vec3f(1.),vec3f(1.096,1.,.93),wet)*mix(vec3f(.918,1.052,1.057),vec3f(.77,1.067,1.192),.75*day+wet*.24),
+ let scatter=mix(air*mix(vec3f(1.),vec3f(1.096,1.,.93),wet)*mix(vec3f(.903,1.06,1.018),vec3f(.755,1.069,1.14),.75*day+wet*.24),
     horizonColor,satD(.67*high+.16*low+.06*wet));
  let veil=vec3f(.048,.103,.127)*min(.29,mist)*(.45+.55*day);
- return Transfer(vec4f(energy/16.-min(.16,horizon*.048)*rad(uv),z),vec4f(vec3f(1.,.544,.215)*amberFog*(.00083+.00149*wet+.00135*night)+beam+veil+(1.-tr)*scatter+backscatter,tr));
+ return Transfer(vec4f(energy/16.-(1.-exp(-horizon*.119*satD(1.-z/68.)))*rad(uv),z),vec4f(vec3f(1.,.544,.215)*amberFog*(.00132+.00214*wet+.00161*night)+beam+veil+(1.-tr)*scatter+backscatter,tr));
 }
 struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
 @fragment fn grade(a:Out)->Final{
@@ -157,7 +157,7 @@ struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
   radiance+=tap.rgb*weight;fog+=textureLoad(medium,pc2,0)*weight;sum+=weight;
  }
  fog/=sum;radiance/=sum;
- let leak=clamp(radiance*.94,-.42*c,min(vec3f(.106),c*.49+.009));
+ let leak=clamp(radiance*.94,-.68*c,min(vec3f(.106),c*.49+.009));
  c+=leak*(.56+.93*sqrt(clamp(c,vec3f(0),vec3f(1))))*(1.-smoothstep(21.,45.,d))*textureLoad(hdr,pc,0).a;
   let dir=vec2f(uv.x-.5,.5-uv.y)*vec2f(sz.x/sz.y,1.);
  if(z>.999998){
@@ -228,7 +228,7 @@ struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
  let local=1.-airLight;
  let shade=(1.-smoothstep(.011,.102,energy))*local;
  let responseRGB=vec3f(1.,1.,1.045+.048*airLight)
-     *mix(1.,.731-.115*day-.121*wet,shade)
+     *mix(1.,.691-.133*day-.14*wet,shade)
      *(1.+.12*airLight*smoothstep(.12,.36,energy));
  let print=pow(positive*responseRGB,vec3f(.514));
  out.display=vec4f(print+lift,1);return out;
@@ -241,21 +241,25 @@ struct Halo{@builtin(position)pos:vec4f,@location(0)disc:vec2f,@location(1)power
  let offset=vec2f(f32(i&1u),f32(i>>1u))*2.-1.;
  if(clip.w<.18||clip.w>133.||any(abs(clip.xy)>vec2f(clip.w+3.))){return Halo(vec4f(2.,2.,0.,1.),offset,0.);}
  let dims=vec2i(textureDimensions(depth));let screen=(clip.xy/clip.w*vec2f(.5,-.5)+.5)*vec2f(dims);
- let w=clamp(195./clip.w,1.,28.);
+ let w=clamp(.135*f32(dims.y)/clip.w,1.,.022*f32(dims.y));
  var visibility=0.;
  for(var m=0;m<9;m++){
   let d=vec2f(f32(m%3)-1.,f32(m/3)-1.);
   let z=textureLoad(depth,clamp(vec2i(screen+d*w),vec2i(0),dims-1),0);
   visibility+=smoothstep(-.86,-.24,.08/(1.00019-z)-clip.w)/9.;
  }
- let size=1.57+.038*clip.w+.29*u.foot.w;
+ let moisture=u.foot.w;
+ let far=smoothstep(14.,54.,clip.w);
+ let size=(1.48+.017*clip.w+.29*moisture)*(1.+.32*far*moisture);
  let pos=clip.xy+offset*size*vec2f(f32(dims.y)/f32(dims.x),1.);
- let power=visibility*(.18+.91*(1.-u.sun.w))*(1.+.13*u.foot.w)*(.68+.036*l.w)*(.98+.023*sin(l.z*7.+u.eye.w*3.7))*(1.-smoothstep(72.,133.,clip.w));
+ let power=visibility*exp(-clip.w*(.006+.005*moisture))*(.18+.91*(1.-u.sun.w))*(1.+.13*u.foot.w)*(.68+.036*l.w)*(.98+.023*sin(l.z*7.+u.eye.w*3.7))*(1.-smoothstep(72.,133.,clip.w));
  return Halo(vec4f(pos,clip.zw),offset,power);
 }
 @fragment fn haloFs(v:Halo)->@location(0)vec4f{
  let d=length(v.disc);
- return vec4f(vec3f(.987,.604,.31)*v.power*(.24+.76*smoothstep(0.,.207,d))*( .067*exp(-17.*d)+.16*exp(-5.66*d)+.047*exp(-3.95*d))*(1.-smoothstep(.54,1.,d)),0.);
+ let core=vec3f(1.,.71,.36)*(.169*exp(-20.*d)+.145*exp(-9.6*d));
+ let haze=vec3f(.97,.438,.148)*(.064+.022*u.foot.w)*exp(-4.5*d);
+ return vec4f(v.power*(core+haze)*(1.-smoothstep(.55,1.,d)),0.);
 }
 // A column recycles only at its upper and lower boundary. Rain is shaded after temporal resolve.
 @group(0) @binding(13) var awning:texture_depth_2d;
