@@ -190,10 +190,10 @@ fn relief(st:vec2f,dir:vec2f)->vec2f{
 }
 
 @fragment fn fs(a:Out,@builtin(front_facing)front:bool)->@location(0) vec4f{
- cut(i32(mat.opt.x),a.uv);return colorAt(a,front,false);
+ cut(i32(mat.opt.x),a.uv);return colorAt(a,front,false,false);
 }
 @fragment fn solid(a:Out,@builtin(front_facing)front:bool)->@location(0) vec4f{
- return colorAt(a,front,terrain);
+ return colorAt(a,front,terrain,false);
 }
 @fragment fn mirrored(a:Out,@builtin(front_facing)front:bool)->@location(0) vec4f{
  let k=i32(mat.opt.x);let p=a.p;
@@ -231,12 +231,12 @@ fn relief(st:vec2f,dir:vec2f)->vec2f{
    let dir=mix(vec3f(.19,.28,.44),vec3f(3.4,2.97,2.32),u.sun.w)*(1.-u.foot.w*.73);
    return vec4f(atmo(c*(u.sky.rgb*.83+local(p)+key*dir)*(.87-.17*u.foot.w),p,distance(p,u.eye.xyz)),1);
  }
- return colorAt(a,front,k==1);
+ return colorAt(a,front,false,true);
 }
 override terrain:bool=false;
 override needles:bool=false;
 override stone23:bool=false;
-fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
+fn colorAt(a:Out,front:bool,isLand:bool,reflectedPass:bool)->vec4f{
  let k=select(select(select(i32(mat.opt.x),1,terrain),2,needles),23,stone23);let p=a.p;let t=u.eye.w;let day=u.sun.w;var wet=max(u.foot.w,smoothstep(.28,1.,u.climate.z));
 
  var n=normalize(a.n);let v=normalize(u.eye.xyz-p);let dist=distance(p,u.eye.xyz);
@@ -246,7 +246,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
  let l=u.sun.xyz;let h=normalize(v+l);let xz=p.xz/1.2;
  let q=(p.xz+p.y*vec2f(.46,.73));
  var uv=a.uv;if(k==28){uv*=vec2f(2.37,1.44);}var rough=.72;var ao=1.;var sheen=.0;var sub=0.;var pool=0.;
- var normalPower=1.03;
+ var normalPower=1.03;var soilFeatures=vec3f(0);
  if(k==11||k==22||k==3||k==39||k==13||k==16){
   uv=select(select(p.xy,p.zy,abs(n.x)>abs(n.z)),p.xz,abs(n.y)>.67)*select(.44,.14,k==3);
  }
@@ -255,6 +255,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
  let plank=floor((xz.x-27.)*2.);
  if(k==31){uv=board.yx*vec2f(.316,.482)+uv*.053+vec2f(.035,.004)*noise(board*.44);}
  if(k==33){uv=p.xz*vec2f(.214,.192);}
+ if(k==39){uv=q*.416+a.c.rg*6.;}
  var albedo=vec3f(0);var slope=vec2f(0);
  if(k==33){
    // Different plank offsets must not enlarge the mip footprint at a joint.
@@ -278,7 +279,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
  }
  if(isLand){
   let site=p/1.2;let s=p.xz;
-  let wide=noise(s*.158+38.3);let freckle=noise(s*.423+1.27);let stain=.48*wide+.31*freckle+.21*noise(s*1.36);
+  let wide=noise(s*.158+38.3);let freckle=noise(s*.423+1.27);let stain=.46*wide+.31*freckle+.23*noise(s*1.36);
   let dustMap=textureSample(earth,sam,s*.052).g;
   let mask=a.c.r*a.c.g;let paved=smoothstep(.015,.33,mask);
   let path=sat(mask+(.124-dustMap)*.7)*paved*smoothstep(-2.74,-2.23,site.y);
@@ -286,8 +287,9 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   var other=vec2f(-s.y,s.x)*.228+vec2f(.312,.81)+.009*textureSample(earth,sam,s*.137).rg;
   let dep=smoothstep(2.,8.,p.z)*smoothstep(.23,.71,path)*(1.-smoothstep(9.,18.,dist));
   let gap=min(abs(site.z-52.),min(abs(site.z-96.),abs(site.z-133.)));
-  let swap=smoothstep(.26,.73,smoothstep(2.6,5.3,abs(site.x))*(1.-smoothstep(2.58,3.61,gap+.48*(dustMap-.23))));
-  if(dep>.001&&u.env.z<.5){
+  let crossing=smoothstep(2.6,5.3,abs(site.x))*(1.-smoothstep(2.58,3.61,gap+.48*(dustMap-.23)));
+  var swap=smoothstep(.26,.73,crossing);
+  if(dep>.001&&!reflectedPass){
    let ray=v.xz*.0068*dep/max(.16,v.y);
    if(swap<.999){stoneUV=relief(stoneUV,ray);}
    if(swap>.001){other=relief(other,vec2f(-ray.y,ray.x)*1.295);}
@@ -295,7 +297,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let stDx=dpdx(s)*.176;let stDy=dpdy(s)*.176;
   // Preserve exact blend boundaries. Outside the laid path the stone factor
   // is identically zero, so skip both 2K material sets including their normals.
-  let odx=dpdx(other);let ody=dpdy(other);
+  let odx=vec2f(-stDx.y,stDx.x)*1.295;let ody=vec2f(-stDy.y,stDy.x)*1.295;
   var ht=.45;var stoneN=vec2f(0);var arm=vec3f(1);var paving=vec3f(0);
   if(paved>0. && site.y> -2.74){
    if(swap<1.){
@@ -306,6 +308,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
    }
    if(swap>0.){
     let dn2=textureSampleGrad(bump,sam,other,vec2f(-stDx.y,stDx.x)*1.295,vec2f(-stDy.y,stDy.x)*1.295);
+    if(swap<1.){swap=smoothstep(.26,.73,crossing+(dn2.a-ht)*.19);}
     ht=mix(ht,dn2.a,swap);stoneN=mix(stoneN,vec2f(2.*dn2.g-1.,1.-2.*dn2.r),swap);
     arm=mix(arm,textureSampleGrad(orm,sam,other,odx,ody).rgb,swap);
     paving=mix(paving,textureSampleGrad(base,sam,other,odx,ody).rgb,swap);
@@ -315,6 +318,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let grain=noise(s*3.41+detritus*.42);
   let cluster=noise(vec2f(s.x*.79+s.y*.27,s.y*.346)+.72*detritus);
   let seam=.44*cluster+.27*grain+.29*freckle;
+  soilFeatures=vec3f(grain,detritus.g,cluster);
   let gritUV=vec2f(.8944*s.x+.4472*s.y,-.4472*s.x+.8944*s.y)*.272+(vec2f(wide,freckle)-.5)*.082+textureSample(earth,sam,s*.087).rg*.043;
   let alt=vec2f(-gritUV.y,gritUV.x)*1.47+vec2f(.752,3.194);
   let aN=textureSample(trailN,sam,gritUV,1);let bN=textureSample(trailN,sam,alt,1);
@@ -327,16 +331,16 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let dust=textureSample(earth,sam,s*.088).g;let thicket=textureSample(earth,sam,s*.22+dust*.22).r;
   let broken=smoothstep(.16,.356,dustMap*.42+dust*.34+thicket*.66);
   let scar=1.-smoothstep(.182,.356,stain+.55*(ht-.442)-sat(1.54-1.14*a.c.r)*.089);
-  var stone=smoothstep(.16,.56,path+(ht-.445)*.92+(dust-.128)*.46-.48*broken)*(1.-.97*scar)*paved;
+  var stone=smoothstep(.19,.61,path+(ht-.445)*.92+(dust-.128)*.46-.48*broken)*(1.-.97*scar)*paved;
   let bank=(1.-smoothstep(5.49,9.94,abs(site.x-34.-2.7*sin(.075*site.z))+1.15*(seam-.5)))*smoothstep(32.,44.,site.z)*(1.-smoothstep(143.,156.,site.z));
   stone*=(1.-bank)*smoothstep(-2.74,-2.26,site.y)*(1.-(1.-smoothstep(2.71,3.64,gap))*(1.-smoothstep(9.52,13.4,abs(site.x-34.))));
   let track=smoothstep(.21,.73,.79*a.c.r+.94*(gravelN.a-.51)+.65*seam+.17*detritus.g-.24*thicket);
-  let loam=mix(dirt*vec3f(.68,.82,.39),leafColor*vec3f(.248,.288,.216),.34+.48*smoothstep(.065,.34,dust+dustMap*.39+thicket*.21));
+  let loam=mix(dirt*vec3f(.62,.79,.37),leafColor*vec3f(.248,.288,.216),.34+.48*smoothstep(.065,.34,dust+dustMap*.39+thicket*.21));
   let ballast=mix(fine*vec3f(1.49,1.81,2.04),dirt*vec3f(.88,.89,.79),.18+.25*broken);
   var soil=mix(loam,ballast,max(track,bank*.68));
   let barUV=vec2f(.385*s.x-.923*s.y,.923*s.x+.385*s.y)*.316+4.19;
   let sandUV=vec2f(.92*s.x+.392*s.y,-.392*s.x+.92*s.y)*.39+vec2f(.63,.21);
-  let sa=textureSample(alpha,sam,sandUV);let sb=textureSample(alpha,sam,barUV);
+  let sa=textureSample(trailN,sam,sandUV,2);let sb=textureSample(trailN,sam,barUV,2);
   let bar=smoothstep(.354,.642,.43*freckle+.57*wide+.53*(sb.a-sa.a));
   let grit=mix(textureSample(sand,sam,sandUV).rgb,textureSample(sand,sam,barUV).rgb,bar);
   let sandyA=sa.xy*2.-1.;let sandyB=sb.xy*2.-1.;
@@ -357,7 +361,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let fineBed=mix(grit*vec3f(.21,.208,.16),ballast*.41,shoal);
   let silt=(.75+.84*gravel.g+.28*gravelN.a);
   soil=mix(soil,fineBed*silt*vec3f(.98,1.03,.93),wash);
-  var rock=paving*mix(vec3f(.55,.599,.647),vec3f(.483,.478,.398),swap)*(.49+dustMap*1.23+.819*wide);
+  var rock=paving*mix(vec3f(.48,.557,.641),vec3f(.483,.478,.398),swap)*(.39+dustMap*1.27+.83*wide);
   rock=mix(rock,leafColor*vec3f(.094,.232,.084),sat((.488-ht)*6.)*smoothstep(.51,.82,wide)*.92);
   rock=mix(rock*(.83+.26*smoothstep(.255,.528,ht)),loam,broken*(1.-smoothstep(.42,.67,ht))*.83);
   let detail=1.-smoothstep(3.,17.,dist);
@@ -367,12 +371,18 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let packedEarthUV=s*.429+vec2f(.339,.228);
   let amount=(1.-wash)*(1.-sm)*smoothstep(.24,.72,.42*cluster+.35*freckle+.28*grain-.15*track)*.7;
   soil=mix(soil,textureSample(trail,sam,packedEarthUV,0).rgb*vec3f(.76,.85,.668),amount);
-  albedo=mix(soil,rock,stone)*(.844+.68*textureSample(trail,sam,s*1.514,1).r)*mix(1.,clamp(.83+1.09*chips.g,.78,1.29),detail);
+  // Pass/Rain: retain the porous gravel colour through broken runs of paving.
+  let wear=textureSample(trail,sam,s*1.514,1).r;
+  let scour=smoothstep(.216,.692,freckle+.42*(mix(sa.a,sb.a,bar)-.53));
+  soil*=mix(1.,clamp(.85+.953*chips.g,.786,1.276),detail*.68)*(.82+.32*smoothstep(.31,.72,gravelN.a));
+  rock*=mix(1.,clamp(.89+.833*chips.g,.827,1.254),detail*.79)*(.931+.52*wear);
+  albedo=mix(soil,rock,stone);
   albedo=mix(albedo,textureSample(cliff,sam,q*.079).rgb*.62,smoothstep(.23,.61,1.-n.y));
   let heightBias=mix(gravelN.a,ht,stone);
   // Water belongs to a world-space depression. Parallax and viewing mip
   // can change the glints, but do not move the boundary of the depression.
-  let pocket=catchment(s)+.219*u.sky.w+.028*(dust-.5)+.035*(path-.51);
+  var pocket=0.;
+  if(u.sky.w>.001&&n.y>.99&&dist<42.&&site.y> -2.65){pocket=catchment(s)+.219*u.sky.w+.026*(dust-.5)+.044*(path-.51)+.073*(.5-gravelN.a)*(1.-paved);}
   let openSky=skyAccess(p+vec3f(0.,.19,0.));
   let grade=smoothstep(.990,.9992,n.y)*(1.-smoothstep(21.,42.,dist))*smoothstep(-2.65,-2.41,site.y)*openSky;
   pool=smoothstep(.646,.794,pocket)*grade*smoothstep(.018,.744,u.sky.w)*(.945+.041*stone);
@@ -382,25 +392,40 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let gn=gravelN.rg*2.-1.;
   let gn2=vec2f(.8944*gn.x-.4472*gn.y,.4472*gn.x+.8944*gn.y)*1.27;
   let ln=textureSample(soilN,sam,leafUV).rg*2.-1.;
-  let dirtN=mix(mix(ln,gn2,max(track,shingle)),sandy*1.23,sm);
+  let litterN=vec2f(.85*ln.x-.526*ln.y,.526*ln.x+.85*ln.y);
+  let dirtN=mix(mix(litterN,gn2,max(track,shingle)),sandy*1.23,sm);
   slope=mix(mix(dirtN,(textureSample(trailN,sam,packedEarthUV,0).rg*2.-1.)*1.24,amount),stoneN*1.16,stone);
   slope+=(textureSample(trailN,sam,s*.964,1).rg*2.-1.)*mix(.124,.047,stone);
   slope.y=-slope.y;normalPower=.95;
-  rough=mix(mix(.88,.22+.48*arm.g,stone)-wet*.195,.135,pool);
-  ao=mix(.8+.20*seam,arm.r,stone)*(1.-.37*stone*(1.-smoothstep(.343,.567,ht+.092*(seam-.5))));
+  let drag=mix(.64+.18*(seam-.5),arm.g,stone);
+  let grainWet=wet*wet*(1.-.35*scour);
+  let aggregate=mix(.74+.217*drag,.482+.211*drag,grainWet);
+  let polish=mix(.46+.224*drag,.198+.169*drag,wet);
+  rough=mix(mix(aggregate,polish,stone),.135,pool);
+  albedo*=1.-(1.-stone)*(.17*grainWet+.073*(1.-track));
+  ao=mix(.8+.20*seam,arm.r,stone)*(.9+.1*heightBias);
   let gaps=stone*(1.-smoothstep(.343,.567,ht+.092*(seam-.5)));
   let gritTrap=gaps*smoothstep(.18,.67,.48*cluster+.42*grain+.25*thicket);
   let polished=stone*smoothstep(.52,.68,ht)*smoothstep(.19,.69,arm.r);
   let mineral=noise(vec2f(s.x*.25+s.y*.077,s.y*.493)+detritus*.41);
   let stoneHue=mix(vec3f(.863,.941,.978),vec3f(1.15,1.038,.923),mineral);
-  albedo=mix(albedo*mix(vec3f(1),stoneHue,stone),dirt*.63,.49*gritTrap);
+  albedo=mix(albedo*mix(vec3f(1),stoneHue,stone),ballast*.63,.49*gritTrap);
+  let raised=stone*smoothstep(.47,.76,heightBias)*(1.-pool);
+  ao*=1.-.205*gaps;
+  // Screen derivatives of the actual relief, bounded near UV discontinuities.
+  let lift=(.017*ht-.003*gritTrap)*stone*detail*(1.-pool);
+  let hp=vec2f(dpdx(lift),dpdy(lift));let gx=dpdx(s);let gy=dpdy(s);
+  let area=gx.x*gy.y-gx.y*gy.x;
+  let gradient=vec2f(hp.x*gy.y-hp.y*gx.y,gx.x*hp.y-gy.x*hp.x)*sign(area)/max(.00001,abs(area));
+  slope-=clamp(gradient,vec2f(-.36),vec2f(.36))*vec2f(.227,-.227);
+  albedo*=1.+.14*raised-.08*wet*(1.-stone);
   rough=clamp(rough+(.126*gaps-.068*polished+.056*(1.-stone)*(1.-wet))*(1.-pool),.12,.97);
   slope=mix(slope,gn2*.76,.48*gritTrap*(1.-pool));
   pool*=mix(.58,1.,smoothstep(.31,.62,dustMap+freckle*.48))*(1.-.48*gaps);
   albedo*=mix(1.,.63+.64*arm.r,stone);
-  albedo*=(.9-.13*wet)*(1.-.53*gaps)*mix(vec3f(1.04,1.01,.94),vec3f(.82,.895,1.),stone);
+  albedo*=(.958-.184*wet)*(1.-.19*gaps)*mix(vec3f(1.04,1.01,.94),vec3f(.94,.966,1.),stone);
   slope+=wash*.42*(shoalN*2.-1.);
-  normalPower=mix(1.50,1.33,stone)*(1.-.26*wash);
+  normalPower=mix(1.38,1.18,stone)*(1.-.26*wash);
   ao*=mix(.79+.24*gravelN.a+.12*seam,1.,stone);
   // Standing water flattens the stone normal. Damp mortar still reads in thin film.
   slope*=1.-.963*pool;
@@ -477,6 +502,15 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let warm=(glow+vec3f(2.19,1.63,.74)*flame*(1.+.13*pulse))*(1.-.46*day)*mix(vec3f(1.,1.03,1.05),rim,zoom*.82);
   let farGlow=smoothstep(14.,52.,dist);
   return vec4f(atmo(mix(warm,vec3f(2.38,1.57,.739)*(.85+.15*pulse),farGlow*.58),p,dist),1.);
+ }else if(k==39){
+  let gr=noise(p.xz*.61);
+  let patchiness=.52*gr+.277*noise(p.xz*2.1)+.204*noise(p.xz*4.85);
+  let gap=textureSample(bump,sam,uv).a;
+  let age=smoothstep(.266,.713,patchiness+.16*(1.-gap));
+  albedo=a.c.rgb*(.337+albedo.g*4.65)*(1.-.362*age)*(.83+.34*gr);
+  let moss=sat((.65-gap)*1.18)*smoothstep(.49,.82,noise(p.xz*1.02));
+  albedo=mix(albedo,textureSample(mulch,sam,p.xz*.72).rgb*vec3f(.26,.45,.127),moss);
+  rough=mix(.73,.289,age);normalPower=.657;
  }else if(k==31){
   let stain=textureSample(mulch,sam,(p.xz+p.y*vec2f(.55,.84))*.483).r;
   let strain=smoothstep(.041,.248,stain+.16*a.c.a);
@@ -488,6 +522,17 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   slope=slope*1.12+(textureSample(bump,sam,fibre).rg*2.-1.)*(.14+.23*worn);
  }else if(k==11||k==22||k==12||k==13||k==16||k==21||k==41||k==42||k==43||k==44||k==45){
   albedo=a.c.rgb*clamp(.37+dot(albedo,vec3f(1.1,2.4,.6)),.42,2.4);
+  if((k==11||k==22||k==13)&&!reflectedPass&&dist<21.){
+    // Sun bleached ridges and open grain on the same local projection as the planks.
+    let grainUV=uv*vec2f(2.66,1.68)+.082;
+    let ridge=textureSample(bump,sam,grainUV).xy*2.-1.;
+    let f=(1.-smoothstep(7.,21.,dist));
+    let wear=smoothstep(.14,.63,rough+.24*ridge.x)*f;
+    slope+=ridge*(.17*f+.18*wear);
+    normalPower*=1.+.12*f;
+    albedo=mix(albedo,albedo*vec3f(1.06,1.098,1.14)+vec3f(.005,.004,.003),wear*(1.-wet*.58));
+    rough=clamp(rough+.098*wear-.116*wet*f,.32,.91);
+  }
   if(k==12||k==16||k==42){sheen=.55;rough=.36;}
   if(k==45){albedo+=vec3f(.7,.31,.06)*(.83-day*.46);}
  }else if(k==47){albedo=a.c.rgb*(1.14+.28*cos((uv.y*28.+sin(uv.x*99.))*3.14)*cos(uv.x*86.));normalPower=0.;}
@@ -526,7 +571,35 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   slope=vec2f(0);n=normalize(n+vec3f((rot.r-.5)*(1.-x),rot.g-.5,(rot.r-.5)*x)*2.35*u.lamps[109].x);
   rough=.72;
  }
- else if(k==50){albedo*=.71;}
+ else if(k==50){
+   let seams=textureSample(orm,sam,uv).r;
+   let patina=noise(p.xz*.93+.14*seams);
+   albedo*=mix(vec3f(.54,.59,.52),vec3f(.91,.87,.806),patina)*(.72+.33*seams);
+   rough=clamp(rough+.145*(1.-seams)-.12*wet,.23,.92);
+  }
+  // Sample the actual terrain slice baked by Basin.FootingsAfterSetback.
+  if(!reflectedPass&&dist<38.&&(isLand||k==11||k==13||k==22||k==31||k==39||k==50||k==23||k==4)){
+    let uvFoot=(xz+vec2f(64,0))/vec2f(128,192);
+    let sampleFoot=textureSampleLevel(alpha,clampSam,uvFoot,0).rg;
+    let seam=sampleFoot.r*1.38;let above=abs(p.y/1.2+4.-14.*sampleFoot.g);
+    let effect=(1.-smoothstep(24.,38.,dist))*(1.-smoothstep(.91,1.32,seam));
+    if(effect>.001&&above<1.05&&all(uvFoot>vec2f(0))&&all(uvFoot<vec2f(1))){
+      // Reuse the three independent frequencies already in the terrain pass.
+      var features=soilFeatures;
+      if(!isLand){features=vec3f(noise(p.xz*3.13+p.y*.7),noise(p.xz*12.07+p.y*3.82),noise(p.xz*.71));}
+      let grit=features.x;let flecks=.42*grit+.58*min(1.,features.y*select(1.,3.12,isLand));
+      let edge=1.-smoothstep(.027,.38+grit*.32,max(seam,(above+.22*seam)*1.22));
+      let stain=sat((.92-seam*1.27-above*2.27+.61*(flecks-.42))*.96)*effect;
+      let moss=smoothstep(.24,.71,stain*.33+flecks*.94+features.z*.53-.51)*stain;
+      let damp=(1.-smoothstep(.03,.48+.35*grit,seam+.89*above))*(.44+.56*flecks)*effect;
+      let soilUV=(xz+vec2f(.48,-.71)*p.y/1.2)*.581;
+      if(damp>.001){albedo=mix(albedo,textureSampleLevel(trail,sam,soilUV,0,clamp(log2(max(1.,dist*.69)),0.,6.)).rgb*vec3f(.51,.475,.349),damp*.42);}
+      albedo=mix(albedo*(1.-.21*stain),vec3f(.043,.056,.013)*(.51+1.89*flecks),moss*.87);
+      ao*=1.-(.31*edge+.24*exp2(-19.*max(seam,above*.86)))*effect;
+      rough=mix(mix(rough,.71-.18*wet,damp),.79,moss);
+      pool*=1.-stain;
+    }
+  }
  // Solve the signed UV Jacobian. Retain the handedness of mirrored islands.
  let dx=dpdx(p);let dy=dpdy(p);let du=dpdx(uv);let dv=dpdy(uv);
  let det=du.x*dv.y-du.y*dv.x;
@@ -577,15 +650,15 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
      +(light.rgb-diffuseGI)*(1.14-.84*smoothstep(.006,.1,axisLight.w)))*fade;
  let gapLight=(1.-shadeV)*(.31+.69*canopyOpen)*day*(1.-.82*wet)*fade;
  let skyFacing=sat(.47+.53*geom.y);
- let filtered=diffuseGI*mix(vec3f(1.08,.85,.59),vec3f(.72,1.01,.73),skyFacing)*gapLight*(.49+.64*orient)
-     +vec3f(.94,.81,.63)*diffuseGI*(1.-shadeV)*day*(1.-.68*wet)*(.13+.26*sat(-n.y))*fade;
+ let filtered=diffuseGI*mix(vec3f(1.08,.85,.59),vec3f(.72,1.01,.73),skyFacing)*gapLight*(.59+.74*orient)
+     +vec3f(1.053,.946,.755)*diffuseGI*(1.-shadeV)*day*(1.-.68*wet)*(.13+.26*sat(-n.y))*fade;
  let amber=max(0.,lam.r-1.21*lam.b);
  let back=pow(sat(dot(v,-l)),4.);
  let lit=sunCol*shadeV*(dl+sub*(sat(-dot(n,l))*.64+(.078+.78*back)*(.56+.44*abs(dot(n,l))))) *select(1.,.69,leaf);
  var bounce=mix(vec3f(.018,.025,.039),vec3f(.115,.092,.059),day)*(.8-.46*n.y)*(1.-.59*wet)*(1.-.28*occluded);
  let rel=(p+n*.235-u.nearCenter.xyz)/vec3f(24,12,24);
  let nearFade=1.-smoothstep(.289,.495,max(abs(rel.x),max(abs(rel.y),abs(rel.z))));
- if(nearFade>.001&&u.env.z<.5&&day>.01){
+ if(nearFade>.001&&!reflectedPass&&day>.01){
    let uvw=(clamp((rel+.5)*vec3f(64,32,64),vec3f(.5),vec3f(63.5,31.5,63.5))+vec3f(0,0,320))/vec3f(160,48,384);
    let fluxRGB=textureSampleLevel(grid,clampSam,uvw,0).rgb;
    let axis=textureSampleLevel(grid,clampSam,uvw+vec3f(.4,0,0),0).rgb;
@@ -613,7 +686,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
    // Water pools in the pores of the stone. Keep the light on its exposed facets.
    let film=max(wetRock,damp*.67*skyFacing)*(.26+.74*ao)*(.38+.62*sat(geom.y+.26));
    let specDir=reflect(-v,normalize(mix(n,geom,.27)));
-   if(u.env.z<.5&&film>.006){
+   if(!reflectedPass&&film>.006){
      let horizon=pow(1.-sat(dot(n,v)),4.);
      col+=envLight(p,specDir,.18+.145*(1.-ao)+variance)*film*(.048+.34*horizon)*(.31+.69*canopyOpen);
    }
@@ -626,7 +699,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
  let r=reflect(-v,n);
  let skySpec=u.sky.rgb*(.17+.83*smoothstep(.02,.64,r.y))*(.018+.15*grazing);
  var poolBRDF=vec3f(0.);var poolBase=vec3f(0.);
- if(!leaf&&u.env.z<.5&&dist<62.&&submerged<1.){
+ if(!leaf&&!reflectedPass&&dist<62.&&submerged<1.){
   let ab=textureSampleLevel(dfg,clampSam,vec2f(nvLit,rough),0).rg;
   let f0=mix(.036+.046*sheen,.021,pool);
   let probe=envLight(p,r,rough);
@@ -688,12 +761,13 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
    let smoothFace=ao*ao*(.36+.64*canopyOpen);
    let dappling=shadeV*(1.-wet)*day*smoothstep(.51,.88,a.c.r);
    // Diffuse return on the lifted, polished faces of pavers. Keep the recessed joints dark.
-   col+=vec3f(.281,.277,.239)*ao*ao*ao*smoothstep(.63,.97,a.c.r*a.c.g)*day*(1.-shadeV)*(1.-wet)*(.46+.54*rim);
-   col+=vec3f(.106,.093,.069)*dappling*smoothFace*(.5+.5*n.y);
+   col+=vec3f(.163,.143,.098)*ao*ao*ao*smoothstep(.63,.97,a.c.r*a.c.g)*day*(1.-shadeV)*(1.-wet)*(.46+.54*rim);
+   col+=vec3f(.059,.049,.029)*dappling*smoothFace*(.5+.5*n.y);
    col+=smoothFace*(.09+.53*rim)*vec3f(.041,.053,.058)*(.26+wet*.63)*(1.-pool*.71)*(1.-submerged);
    col*=mix(vec3f(.87,.934,1.015),vec3f(1.),max(shadeV,1.-wet));
    let recess=(1.-smoothstep(.22,.82,ao))*(1.-shadeV);
-   col*=1.-(.22+.26*wet)*recess;
+   col*=1.-(.15+.21*wet)*recess;
+   col*=1.-(1.-day)*(.232+.121*(1.-canopyOpen))*(1.-pool)*smoothstep(-2.9,-1.2,p.y);
    let cold=(1.-day)*(.47+.53*(1.-u.foot.w));
    let lampSpill=vec3f(.247,.073,.019)*smoothstep(.006,.32,amber)*ao;
    col+=cold*lampSpill*mix(.47,1.,wet);
@@ -737,7 +811,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
    col=mix(col,ash,smoothstep(.0,.81,age)) +vec3f(.61,.32,.103)*exp(-36.*band*band)*sin(age*3.1416);
  }
  if(k==1||k==50){col*=mix(mix(vec3f(.84,.94,.95),vec3f(.73,.763,.79),day),vec3f(1.09,1.04,.98),shadeV);}
- if(pool>.01&&u.env.z<.5){
+ if(pool>.01&&!reflectedPass){
   // Keep the same wet BRDF outside the local mirror. Do not switch
   // the whole receiver off when crossing a step, abutment or steep slope.
   let nv=sat(dot(v,n));
@@ -774,11 +848,11 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let power=dot(reflected,vec3f(.2126,.7152,.0722));
   let filtered=reflected/(1.+(1.-warm)*max(0.,power-.112)*(1.55+1.71*grazing));
   let cloud=u.fog.rgb*vec3f(.48,.62,.74)*exposedSky;
-  skyReturn=mix(skyReturn,filtered+cloud*(1.-mirrorSample.a),reach);
+  skyReturn=mix(skyReturn,filtered*1.13+cloud*(1.-mirrorSample.a),reach);
   splashFlash=vec3f(.43,.69,.81)*(.29+.71*u.sky.rgb)*(length(stepSlope)*.67+length(wave)*.116*u.foot.w)*reach;
   }
   let glint=smoothstep(.074,.43,skyReturn.r-skyReturn.b);
-  let specular=skyReturn*(min(vec3f(.394),poolBRDF)+(.079+.157*glint)*ao);
+  let specular=skyReturn*(min(vec3f(.394),poolBRDF)+(.116+.186*glint)*ao);
   col=mix(col,col*(.84-.14*grazing)+specular+splashFlash,pool);
  }
  if(k==1||k==50){
@@ -876,7 +950,7 @@ override baseLevel:f32=0.;
  var c=smoothMirror;
  if(banks>.015){
    let crisp=textureSampleLevel(refl,clampSam,mirrored,1.-baseLevel).rgb;
-   c=mix(smoothMirror,crisp,banks*.54*(1.-smoothstep(.02,.18,length(fwidth(n)))));
+   c=mix(smoothMirror,crisp,banks*.69*(1.-smoothstep(.02,.18,length(fwidth(n)))));
  }
  c=mix(vec3f(.075,.154,.179)*tint,c,(1.-smoothstep(31.,43.,dist))*margin);
  c*=mix(vec3f(.93,.975,1.),vec3f(.975),rain);
@@ -884,7 +958,7 @@ override baseLevel:f32=0.;
  let haze=(1.-smoothstep(.095,.56,abs(v.y)))*(1.-smoothstep(.012,.19,c.r-c.b))*(.69+.31*rain);
  c*=mix(vec3f(1),mix(vec3f(.38,.62,.67),vec3f(.59,.79,.83),sunlit),haze);
  let fres=.0204+.9796*pow(1.-sat(dot(n,v)),5.)*(1.-.16*rain);
- var col=mix(through,c,min(.91-.08*rain,fres+.028+.014*rain+banks*(.026+.065*sat(dot(through-c,vec3f(.6,1.8,.6)))))*(1.-.24*haze))*(1.-.089*shore);
+ var col=mix(through,c,min(.91-.08*rain,fres+.038+.019*rain+banks*(.039+.084*sat(dot(through-c,vec3f(.6,1.8,.6)))))*(1.-.24*haze))*(1.-.089*shore);
   // Soft, elongated surface highlights follow the existing surface normal and flow.
  let escape=smoothstep(.14,.94,path);
  // Intersecting flow trains are modulated by the free surface instead of
