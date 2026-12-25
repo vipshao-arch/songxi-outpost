@@ -250,8 +250,29 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
  if(k==11||k==22||k==3||k==39||k==13||k==16){
   uv=select(select(p.xy,p.zy,abs(n.x)>abs(n.z)),p.xz,abs(n.y)>.67)*select(.44,.14,k==3);
  }
+ // Pass/Rain 31/33: world-space cedar and independently offset bridge planks.
+ let board=select(select(p.xy,p.zy,abs(n.x)>.705),p.xz,abs(n.y)>.69);
+ let plank=floor((xz.x-27.)*2.);
+ if(k==31){uv=board.yx*vec2f(.316,.482)+uv*.053+vec2f(.035,.004)*noise(board*.44);}
+ if(k==33){uv=p.xz*vec2f(.214,.192);}
  var albedo=vec3f(0);var slope=vec2f(0);
- if(!isLand){albedo=textureSample(base,sam,uv).rgb;
+ if(k==33){
+   // Different plank offsets must not enlarge the mip footprint at a joint.
+   let st=uv+vec2f(hash(vec2f(plank,3)),hash(vec2f(plank,9)));
+   let timber=textureSampleGrad(base,sam,st,dpdx(uv),dpdy(uv)).rgb;
+   let arm=textureSampleGrad(orm,sam,st,dpdx(uv),dpdy(uv));
+   let salt=noise(p.xz*.814+.31);
+   let worn=smoothstep(.226,.639,salt*.64+noise(p.xz*2.381)*.35);
+   let dye=hash(vec2f(plank,41));
+   albedo=mix(vec3f(.77,.389,.20),vec3f(.93,.745,.507),worn)*dot(timber,vec3f(.299,.57,.131))*(.67+.38*dye);
+   let bank=min(abs(xz.y-52.),min(abs(xz.y-96.),abs(xz.y-133.)));
+   let staining=.29*smoothstep(1.67,2.72,bank)*smoothstep(.23,.71,salt);
+   albedo=mix(albedo,textureSample(alpha,sam,p.xz*.396+p.y*.192).rgb*vec3f(.275,.334,.16),staining);
+   rough=.59+.29*arm.g-.17*smoothstep(.171,.782,salt)*(.53+.47*dye);
+   ao=arm.r;
+   slope=(textureSampleGrad(bump,sam,st,dpdx(uv),dpdy(uv)).rg*2.-1.)*1.12;
+   slope+=(textureSampleGrad(soilN,sam,st*2.03,dpdx(uv)*2.03,dpdy(uv)*2.03).rg*2.-1.)*.25;
+ }else if(!isLand){albedo=textureSample(base,sam,uv).rgb;
  if(mat.opt.y>.5){slope=textureSample(bump,sam,uv).rg*2.-1.;}
  if(mat.opt.z>.5){let arm=textureSample(orm,sam,uv);rough=clamp(arm.g,.28,.94);ao=.45+.55*arm.r;}
  }
@@ -456,7 +477,16 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let warm=(glow+vec3f(2.19,1.63,.74)*flame*(1.+.13*pulse))*(1.-.46*day)*mix(vec3f(1.,1.03,1.05),rim,zoom*.82);
   let farGlow=smoothstep(14.,52.,dist);
   return vec4f(atmo(mix(warm,vec3f(2.38,1.57,.739)*(.85+.15*pulse),farGlow*.58),p,dist),1.);
- }else if(k==11||k==22||k==12||k==13||k==16||k==21||k==31||k==33||k==41||k==42||k==43||k==44||k==45){
+ }else if(k==31){
+  let stain=textureSample(mulch,sam,(p.xz+p.y*vec2f(.55,.84))*.483).r;
+  let strain=smoothstep(.041,.248,stain+.16*a.c.a);
+  let fibre=uv*vec2f(3.16,1.38);
+  let worn=smoothstep(.18,.48,textureSample(earth,sam,fibre).g+.16*rough)*sat(.51+.61*n.y+.4*stain);
+  albedo*=mix(vec3f(.39,.33,.288),vec3f(.74,.72,.53),strain)*mix(.41+a.c.rgb*2.31,vec3f(1.),.47);
+  albedo=mix(albedo,albedo*vec3f(1.29,1.14,.942)+vec3f(.009,.005,.002),worn);
+  rough=clamp(.404+.321*rough-.111*strain+.13*worn-.068*wet,.26,.92);
+  slope=slope*1.12+(textureSample(bump,sam,fibre).rg*2.-1.)*(.14+.23*worn);
+ }else if(k==11||k==22||k==12||k==13||k==16||k==21||k==41||k==42||k==43||k==44||k==45){
   albedo=a.c.rgb*clamp(.37+dot(albedo,vec3f(1.1,2.4,.6)),.42,2.4);
   if(k==12||k==16||k==42){sheen=.55;rough=.36;}
   if(k==45){albedo+=vec3f(.7,.31,.06)*(.83-day*.46);}
@@ -712,7 +742,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   // the whole receiver off when crossing a step, abutment or steep slope.
   let nv=sat(dot(v,n));
   let grazing=pow(1.-nv,3.);
-  let exposedSky=mix(.39,.84,canopyOpen)*(.91-.41*grazing);
+  let exposedSky=mix(.39,.84,canopyOpen)*(.94-.28*grazing);
   let planeWeight=(1.-smoothstep(14.,31.,dist))*(1.-smoothstep(.05,.62,abs(p.y-u.env.w)));
   var skyReturn=poolBase*exposedSky;
   var splashFlash=vec3f(0.);
@@ -743,12 +773,12 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let warm=smoothstep(.025,.22,reflected.r-reflected.b);
   let power=dot(reflected,vec3f(.2126,.7152,.0722));
   let filtered=reflected/(1.+(1.-warm)*max(0.,power-.112)*(1.55+1.71*grazing));
-  let cloud=u.fog.rgb*vec3f(.29,.42,.54)*exposedSky;
+  let cloud=u.fog.rgb*vec3f(.48,.62,.74)*exposedSky;
   skyReturn=mix(skyReturn,filtered+cloud*(1.-mirrorSample.a),reach);
   splashFlash=vec3f(.43,.69,.81)*(.29+.71*u.sky.rgb)*(length(stepSlope)*.67+length(wave)*.116*u.foot.w)*reach;
   }
   let glint=smoothstep(.074,.43,skyReturn.r-skyReturn.b);
-  let specular=skyReturn*(min(vec3f(.394),poolBRDF)+(.029+.168*glint)*ao);
+  let specular=skyReturn*(min(vec3f(.394),poolBRDF)+(.079+.157*glint)*ao);
   col=mix(col,col*(.84-.14*grazing)+specular+splashFlash,pool);
  }
  if(k==1||k==50){
