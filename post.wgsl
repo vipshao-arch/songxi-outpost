@@ -93,7 +93,7 @@ struct Transfer{@location(0)energy:vec4f,@location(1)fog:vec4f}
   // Accumulate warm local illumination only in air reached before the visible surface.
   if(len<49. && q.y<11.){
     let coord=(q-lattice)/vec3f(94,30,94)+vec3f(.5,.24,.5);
-    let light=textureSampleLevel(lanternField,sam,vec3f(coord.xy,clamp(coord.z,.003125,.996875)*.5),0).rgb;
+    let light=textureSampleLevel(lanternField,sam,vec3f(coord.xy,clamp(coord.z,.003125,.996875)*(160./384.)),0).rgb;
     let flame=max(0.,light.r-1.54*light.b-.049);
     amberFog+=min(1.25,flame)*delta*exp(-optical)*(1.-smoothstep(.41,.50,max(abs(coord.x-.5),abs(coord.z-.5))));
   }
@@ -135,7 +135,7 @@ struct Transfer{@location(0)energy:vec4f,@location(1)fog:vec4f}
  let distanceBand=smoothstep(13.,45.,dist);
  let tr=exp(-optical*(.762+.062*wet+.154*night+.105*night*distanceBand)*(1.-.11*wet*low));
  let horizonColor=u.fog.rgb*mix(vec3f(.67,.88,1.045),vec3f(.56,.74,.88),day)+amber*.054*pow(sun,7.);
- let scatter=mix(air*mix(vec3f(1.),vec3f(1.096,1.,.93),wet)*mix(vec3f(.966,1.049,1.124),vec3f(.78,1.078,1.274),.75*day+wet*.24),
+ let scatter=mix(air*mix(vec3f(1.),vec3f(1.096,1.,.93),wet)*mix(vec3f(.918,1.052,1.057),vec3f(.77,1.067,1.192),.75*day+wet*.24),
     horizonColor,satD(.67*high+.16*low+.06*wet));
  let veil=vec3f(.048,.103,.127)*min(.29,mist)*(.45+.55*day);
  return Transfer(vec4f(energy/16.-min(.16,horizon*.048)*rad(uv),z),vec4f(vec3f(1.,.544,.215)*amberFog*(.00083+.00149*wet+.00135*night)+beam+veil+(1.-tr)*scatter+backscatter,tr));
@@ -219,7 +219,7 @@ struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
  c=mix(c*(1.+c*.12)/(1.+c*.74),film*mesopic,.23+.047*day);
  // Match the black floor by ambient light. Keep atmospheric depth in the mid distance.
  let airLight=smoothstep(10.,32.,d);
- let toe=mix(.010,.004,day);
+ let toe=mix(.009,.003,day);
  let lift=mix(toe,mix(.034,.041,day),airLight);
  // Film response measured against the daytime canopy and wet road.
  // Keep distant in-scattering and legibility of blue-black shadows.
@@ -228,7 +228,7 @@ struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
  let local=1.-airLight;
  let shade=(1.-smoothstep(.011,.102,energy))*local;
  let responseRGB=vec3f(1.,1.,1.045+.048*airLight)
-     *mix(1.,.78-.105*day-.082*wet,shade)
+     *mix(1.,.731-.115*day-.121*wet,shade)
      *(1.+.12*airLight*smoothstep(.12,.36,energy));
  let print=pow(positive*responseRGB,vec3f(.514));
  out.display=vec4f(print+lift,1);return out;
@@ -255,7 +255,7 @@ struct Halo{@builtin(position)pos:vec4f,@location(0)disc:vec2f,@location(1)power
 }
 @fragment fn haloFs(v:Halo)->@location(0)vec4f{
  let d=length(v.disc);
- return vec4f(vec3f(.987,.604,.31)*v.power*(.24+.76*smoothstep(0.,.207,d))*( .067*exp(-17.*d)+.191*exp(-5.1*d)+.064*exp(-3.62*d))*(1.-smoothstep(.54,1.,d)),0.);
+ return vec4f(vec3f(.987,.604,.31)*v.power*(.24+.76*smoothstep(0.,.207,d))*( .067*exp(-17.*d)+.16*exp(-5.66*d)+.047*exp(-3.95*d))*(1.-smoothstep(.54,1.,d)),0.);
 }
 // A column recycles only at its upper and lower boundary. Rain is shaded after temporal resolve.
 @group(0) @binding(13) var awning:texture_depth_2d;
@@ -279,7 +279,7 @@ struct Drop{@builtin(position) pos:vec4f,@location(0) uv:vec2f,@location(1) powe
  let uv=vec2f(f32(corner%2u)*2.-1.,f32(corner/2u));
  var pos=clip+(uv.y-.5)*tail*(.13+.17*k);
  pos=vec4f(pos.xy+uv.x*vec2f(bend.y,-bend.x)*pos.w/screen*(1.49+2.9/(1.+clip.w)),pos.zw);
- return Drop(pos,uv,visible*(.12+.31*k)*(.47+.53*u.foot.w));
+ return Drop(pos,uv,visible*(.159+.36*k)*(.47+.53*u.foot.w));
 }
 @fragment fn rainFs(a:Drop)->@location(0)vec4f{
  let z=textureLoad(depth,vec2i(a.pos.xy),0);

@@ -1,4 +1,4 @@
-struct Env {vp:mat4x4f, light:mat4x4f, mirror:mat4x4f, eye:vec4f, sun:vec4f, foot:vec4f, env:vec4f,effects:vec4f, forward:vec4f, sky:vec4f, fog:vec4f, lamps:array<vec4f,110>,gridCenter:vec4f,climate:vec4f,breeze:vec4f}
+struct Env {vp:mat4x4f, light:mat4x4f, mirror:mat4x4f, eye:vec4f, sun:vec4f, foot:vec4f, env:vec4f,effects:vec4f, forward:vec4f, sky:vec4f, fog:vec4f, lamps:array<vec4f,110>,gridCenter:vec4f,climate:vec4f,breeze:vec4f,nearCenter:vec4f,nearShift:vec4f}
 @group(0) @binding(0) var<uniform> u:Env;
 @group(0) @binding(1) var volume:texture_storage_3d<rgba16float,write>;
 @group(0) @binding(2) var cover:texture_depth_2d;
@@ -52,39 +52,53 @@ var<workgroup> candidates:array<atomic<u32>,4>;
  let crown=textureLoad(crownMap,vec2i(uv*512.),0).rg;
  let shade=crown.r*(1.-smoothstep(crown.g*64.-13.,crown.g*64.-7.,p.y));
  var indirect=u.sky.rgb*(.049+.108*openness)*(1.-exposed)*(.41+.59*u.sun.w)+(mix(vec3f(.013,.026,.044),vec3f(.091,.075,.049),u.sun.w)*scattered+vec3f(.009,.014,.023)*exposed);
- var moment=vec3f(0.);var sumY=.018;
- // Reflective shadow map. Match the volume to a fixed world lattice. Ignore offsets behind a blocker.
- if(all(abs(p-u.gridCenter.xyz)<vec3f(21.,8.,21.))&&u.sun.w>.025){
-   let q=u.light*vec4f(p,1.);
-   let xy=q.xy*vec2f(.5,-.5)+.5;
-   var dir=vec2f(.951,.309);var sum=vec3f(0.);
-   for(var j=0;j<32;j++){
-    let radius=.26+.12*f32(j);
-    let du=dir*(radius/82.);
-    let uv=vec2i((xy+du)*vec2f(textureDimensions(sunZ)));
-    let z=textureLoad(sunZ,uv,0);
-    let dz=(q.z-z)*211.9;
-    let mid=(q.z-textureLoad(sunZ,vec2i((xy+du*.5)*vec2f(textureDimensions(sunZ))),0))*211.9;
-    let ds=radius*radius+dz*dz;
-    let light=textureLoad(lightMap,uv,0).rgb;
-    let link=smoothstep(-.4,.06,mid-.5*dz);
-    let contribution=light*light*(max(0.,1.-ds*.043)*link*(.22*abs(dz)+.48*radius)*inverseSqrt(.003+ds)*radius/(.09+ds));
-    sum+=contribution;
-    let luminance=dot(contribution,vec3f(.23,.68,.09));
-    moment+=vec3f(du.x*82.,-du.y*82.,-dz)*inverseSqrt(ds+.001)*luminance;
-    sumY+=luminance;
-    dir=vec2f(-.7374*dir.x-.6755*dir.y,.6755*dir.x-.7374*dir.y);
-   }
-   let delta=abs(p-u.gridCenter.xyz)/vec3f(21.,8.,21.);
-   indirect+=min(vec3f(.25),sum*.283)*vec3f(1.,.91,.78)*u.sun.w*(1.-.71*u.foot.w)*(1.-smoothstep(.68,1.,max(delta.x,max(delta.y,delta.z))));
- }
- let solar=transpose(mat3x3f(u.light[0].xyz,u.light[1].xyz,u.light[2].xyz))*(vec3f(41.,41.,211.9)*(moment/sumY));
  let aperture=vec3f(axis.x,.33*(exposed*(1.-shade)-gap),axis.y);
- let localDirection=solar*.89+aperture*.46;
+ let localDirection=aperture*.57;
  textureStore(volume,id+vec3u(0,0,160),vec4f(localDirection,power));
- let leafBounce=mix(vec3f(.009,.023,.034),vec3f(.093,.14,.089),u.sun.w);
- indirect=indirect*(1.-.25*shade)+shade*leafBounce*(.43+.91*scattered)*(.45+.55*openness);
+ let leafBounce=mix(vec3f(.009,.023,.034),vec3f(.121,.154,.102),u.sun.w);
+ indirect=indirect*(1.-.25*shade)+shade*leafBounce*(.65+.94*scattered)*(.45+.55*openness);
  indirect+=vec3f(.012,.024,.034)*gap*(.30+.70*shade)*(.84+.16*u.sun.w);
  textureStore(volume,id,vec4f(vec3f(7.64,4.27,2.06)*power*(1.35-.92*u.sun.w)+indirect,
      .68*exposed*(1.-.60*shade)+.32*gap));
+}
+// Near irradiance and its first angular moment share the tail of the lamp volume.
+// Reprojection is exact because translations are quantized to whole cells.
+@group(0) @binding(6) var oldFlux:texture_3d<f32>;
+override taps:u32=64u;
+@compute @workgroup_size(4,4,4)
+fn nearField(@builtin(global_invocation_id) id:vec3u){
+ let p=u.nearCenter.xyz+(vec3f(id)+.5-vec3f(32,16,32))*.375;
+ let proj=u.light*vec4f(p,1.);
+ let pix=proj.xy*vec2f(.5,-.5)+.5;
+ let sz=vec2f(textureDimensions(sunZ));
+ let weights=vec3f(.27,.64,.09);
+ var dir=vec2f(1,0);var sum=vec3f(0);var incoming=vec3f(0);
+ for(var j=0u;j<taps;j++){
+   let radius=.091+3.405*f32(j)/f32(taps);
+   let du=dir*radius/82.;
+   let pos=vec2i((pix+du)*sz);
+   let dz=(textureLoad(sunZ,pos,0)-proj.z)*211.9;
+   let mid=(textureLoad(sunZ,vec2i((pix+du*.5)*sz),0)-proj.z)*211.9-.5*dz;
+   let gate=(textureLoad(sunZ,vec2i((pix+du*.79)*sz),0)-proj.z)*211.9-.79*dz;
+   let vis=mix(.074,1.,smoothstep(-.52,-.109,min(mid,gate)));
+   let ds=radius*radius+dz*dz;
+   let inv=inverseSqrt(.001+ds);
+   let val=textureLoad(lightMap,pos,0).rgb;
+   let energy=val*val*(vis*max(0.,dz*inv)*radius*max(0.,1.-ds/23.)/(.081+ds));
+   sum+=energy;
+   incoming+=vec3f(dir.x*radius,-dir.y*radius,dz)*inv*dot(energy,weights);
+   dir=vec2f(-.73737*dir.x-.67549*dir.y,.67549*dir.x-.73737*dir.y);
+ }
+ var axis=transpose(mat3x3f(u.light[0].xyz,u.light[1].xyz,u.light[2].xyz))*(vec3f(41,41,211.9)*incoming)/max(.047,dot(sum,weights));
+ var flux=min(sum*.114*(64./f32(taps)),vec3f(.298));
+ let last=vec3i(id)+vec3i(round(u.nearShift.xyz));
+ if(u.nearShift.w>.5&&all(last>=vec3i(0))&&all(last<vec3i(64,32,64))){
+   let old=textureLoad(oldFlux,last,0).rgb;
+   let prior=textureLoad(oldFlux,last+vec3i(64,0,0),0).rgb;
+   let reuse=.82*(1.-smoothstep(.022,.19,length(old-flux)))*(1.-.51*min(1.,length(prior-axis)));
+   flux=mix(flux,clamp(old,flux-.05,flux+.05),reuse);
+   axis=mix(axis,prior,reuse);
+ }
+ textureStore(volume,id+vec3u(0,0,320),vec4f(flux,1));
+ textureStore(volume,id+vec3u(64,0,320),vec4f(axis,1));
 }

@@ -1,7 +1,7 @@
 diagnostic(off, derivative_uniformity);
 struct Env {
  vp:mat4x4f, light:mat4x4f, mirror:mat4x4f, eye:vec4f, sun:vec4f, foot:vec4f, env:vec4f, // wind, clip plane, is mirror, plane level
- effects:vec4f, forward:vec4f, sky:vec4f, fog:vec4f, lamps:array<vec4f,110>,gridCenter:vec4f,climate:vec4f,breeze:vec4f
+ effects:vec4f, forward:vec4f, sky:vec4f, fog:vec4f, lamps:array<vec4f,110>,gridCenter:vec4f,climate:vec4f,breeze:vec4f,nearCenter:vec4f,nearShift:vec4f
 }
 struct Obj { m:mat4x4f, n:mat3x4f }
 struct Mat { tint:vec4f, opt:vec4f }
@@ -137,7 +137,7 @@ fn atmo(c:vec3f,p:vec3f,d:f32)->vec3f{
  return mix(c,u.fog.rgb*(1.+glow*.41+mist*noise(p.xz*.046+vec2f(.012,.003)*u.eye.w)),haze*select(.45,1.,u.env.z>.5));
 }
 // Clamp to the last texel centre of each half to prevent interpolation across fields.
-fn fieldUV(q:vec3f,band:f32)->vec3f{return vec3f(q.xy,clamp(q.z,.003125,.996875)*.5+band);}
+fn fieldUV(q:vec3f,band:f32)->vec3f{return vec3f(q.xy,(clamp(q.z,.003125,.996875)*.5+band)*(320./384.));}
 fn local(p:vec3f)->vec3f{
  let q=(p-u.gridCenter.xyz)/vec3f(94,30,94)+vec3f(.5,.24,.5);
  return textureSampleLevel(grid,clampSam,fieldUV(q,0.),0).rgb*(1.-smoothstep(.42,.5,max(abs(q.x-.5),abs(q.z-.5))));
@@ -204,8 +204,9 @@ fn relief(st:vec2f,dir:vec2f)->vec2f{
  return colorAt(a,front,k==1);
 }
 override terrain:bool=false;
+override needles:bool=false;
 fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
- let k=i32(mat.opt.x);let p=a.p;let t=u.eye.w;let day=u.sun.w;var wet=max(u.foot.w,smoothstep(.28,1.,u.climate.z));
+ let k=select(select(i32(mat.opt.x),1,terrain),2,needles);let p=a.p;let t=u.eye.w;let day=u.sun.w;var wet=max(u.foot.w,smoothstep(.28,1.,u.climate.z));
 
  var n=normalize(a.n);let v=normalize(u.eye.xyz-p);let dist=distance(p,u.eye.xyz);
  let leaf=k==2||k==24||k==10||k==35||k==51;
@@ -319,10 +320,11 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let heightBias=mix(gravelN.a,ht,stone);
   let pocket=catchment(s)+.227*u.sky.w+.073*(.5-heightBias)+.026*(dust-.5)+.044*(stone-.51);
   let openSky=skyAccess(p);
-  let grade=smoothstep(.986,.999,n.y)*(1.-smoothstep(18.,37.,dist))*smoothstep(-2.65,-2.41,site.y)*openSky;
-  pool=smoothstep(.627,.735,pocket)*grade*smoothstep(.018,.744,u.sky.w)*(.945+.041*stone);
+  let grade=smoothstep(.990,.9992,n.y)*(1.-smoothstep(18.,37.,dist))*smoothstep(-2.65,-2.41,site.y)*openSky;
+  pool=smoothstep(.663,.776,pocket)*grade*smoothstep(.018,.744,u.sky.w)*(.945+.041*stone);
+  let fringe=smoothstep(.564,.696,pocket)*(1.-smoothstep(.663,.776,pocket))*u.sky.w*grade;
   let basin=.52*noise(s*.239+7.82)+.178*freckle+.146*noise(s*.766)+.169*dust;
-  wet=max(wash,sat(.082+.24*basin+.13*dust+wet*openSky*(.52+.22*basin)+pool*.69));
+  wet=max(wash,sat(.082+.24*basin+.13*dust+wet*openSky*(.52+.22*basin)+pool*.69+.27*fringe));
   let gn=gravelN.rg*2.-1.;
   let gn2=vec2f(.8944*gn.x-.4472*gn.y,.4472*gn.x+.8944*gn.y)*1.27;
   let ln=textureSample(soilN,sam,leafUV).rg*2.-1.;
@@ -332,16 +334,27 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   slope.y=-slope.y;normalPower=.95;
   rough=mix(mix(.88,.22+.48*arm.g,stone)-wet*.195,.135,pool);
   ao=mix(.8+.20*seam,arm.r,stone)*(1.-.37*stone*(1.-smoothstep(.343,.567,ht+.092*(seam-.5))));
-  let gaps=stone*(1.-smoothstep(.33,.53,ht));
+  let gaps=stone*(1.-smoothstep(.343,.567,ht+.092*(seam-.5)));
+  let gritTrap=gaps*smoothstep(.18,.67,.48*cluster+.42*grain+.25*thicket);
+  let polished=stone*smoothstep(.52,.68,ht)*smoothstep(.19,.69,arm.r);
+  let mineral=noise(vec2f(s.x*.25+s.y*.077,s.y*.493)+detritus*.41);
+  let stoneHue=mix(vec3f(.863,.941,.978),vec3f(1.15,1.038,.923),mineral);
+  albedo=mix(albedo*mix(vec3f(1),stoneHue,stone),dirt*.63,.49*gritTrap);
+  rough=clamp(rough+(.126*gaps-.068*polished+.056*(1.-stone)*(1.-wet))*(1.-pool),.12,.97);
+  slope=mix(slope,gn2*.76,.48*gritTrap*(1.-pool));
   pool*=mix(.58,1.,smoothstep(.31,.62,dustMap+freckle*.48))*(1.-.48*gaps);
   albedo*=mix(1.,.63+.64*arm.r,stone);
   albedo*=(.9-.13*wet)*(1.-.53*gaps)*mix(vec3f(1.04,1.01,.94),vec3f(.82,.895,1.),stone);
   slope+=wash*.42*(shoalN*2.-1.);
   normalPower=mix(1.50,1.33,stone)*(1.-.26*wash);
   ao*=mix(.79+.24*gravelN.a+.12*seam,1.,stone);
+  // Standing water flattens the stone normal. Damp mortar still reads in thin film.
+  slope*=1.-.963*pool;
+  albedo*=1.-.139*pool-.074*fringe;
+  rough=mix(rough,.32,fringe*.6);
  }else if(leaf){
   if(k==35||k==51){albedo=a.c.rgb*(.7+.48*a.uv.y);}
-  else {albedo*=mat.tint.rgb*vec3f(.99,1.065,.592);}
+  else {albedo*=mat.tint.rgb*vec3f(1.02,1.006,.74);}
   let fresh=noise(p.xz*.52+vec2f(.22,.39)*p.y);
   let dry=smoothstep(.16,.45,textureSample(earth,sam,p.xz*.133+p.y*.12).r+textureSample(trail,sam,p.xz*1.4,0).g*.56);
   albedo*=mix(vec3f(.69,.8,.71),vec3f(1.18,1.05,1.02),fresh)*mix(vec3f(.84,.91,.84),vec3f(1.37,1.04,.82),dry);
@@ -358,7 +371,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   albedo*=mix(vec3f(.67,.73,.64),vec3f(1.16,1.14,.98),.36*tip+.57*fresh+.12);
   let sunTip=smoothstep(.19,.85,a.uv.y)*(.47+.53*branch);
   albedo*=mix(vec3f(.90,.97,1.04),vec3f(1.14,1.085,.91),sunTip);
-  sub=.43+.57*branch+.14*sunTip;normalPower=.84;rough=.75;ao=.29+.71*ao;
+  sub=min(select(.74,.98,k==24),.38+.46*branch+.14*sunTip);normalPower=.84;rough=.75;ao=.29+.71*ao;
  }else if(k==20){// Pass/Rain, cast bronze. Match the scan AO, tarnish threshold and roughness.
   let castUV=vec2f(p.x+p.z*.47,p.y+p.z*.22);
   let arm=textureSample(orm,sam,uv).rgb;
@@ -496,11 +509,20 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
  let amber=max(0.,lam.r-1.21*lam.b);
  let back=pow(sat(dot(v,-l)),4.);
  let lit=sunCol*shadeV*(dl+sub*(sat(-dot(n,l))*.64+(.078+.78*back)*(.56+.44*abs(dot(n,l))))) *select(1.,.69,leaf);
- let bounce=mix(vec3f(.018,.025,.039),vec3f(.115,.092,.059),day)*(.8-.46*n.y)*(1.-.59*wet);
+ var bounce=mix(vec3f(.018,.025,.039),vec3f(.115,.092,.059),day)*(.8-.46*n.y)*(1.-.59*wet);
+ let rel=(p+n*.235-u.nearCenter.xyz)/vec3f(24,12,24);
+ let nearFade=1.-smoothstep(.289,.495,max(abs(rel.x),max(abs(rel.y),abs(rel.z))));
+ if(nearFade>.001&&u.env.z<.5&&day>.01){
+   let uvw=(clamp((rel+.5)*vec3f(64,32,64),vec3f(.5),vec3f(63.5,31.5,63.5))+vec3f(0,0,320))/vec3f(160,48,384);
+   let fluxRGB=textureSampleLevel(grid,clampSam,uvw,0).rgb;
+   let axis=textureSampleLevel(grid,clampSam,uvw+vec3f(.4,0,0),0).rgb;
+   bounce+=fluxRGB*clamp(1.+1.39*dot(n,axis),.19,2.21)*nearFade*(1.11-.43*dl)*(.64+.36*ao)*day*(1.-.74*wet)*select(1.,1.25,k==8);
+ }
  let damp=wet*select(.82,.24,leaf||k==8)*(1.-submerged);
  if(k!=1){rough=mix(rough,.39,damp);}
  if(k==23||k==4||k==1){
    rough=mix(rough,.23,wetRock*.845);
+   rough=mix(rough,.118+.07*u.foot.w,pool);
    rough=mix(rough,max(.74,rough),submerged);
  }
  albedo*=1.-.28*damp;
@@ -540,7 +562,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
   let thin=sat(.38+.43*sub+.19*ao);
   let crownHeight=smoothstep(2.7,9.,p.y);
   let sunRim=pow(sat(1.-abs(dot(normalize(a.n),v))),2.)*smoothstep(.23,.84,shadeV);
-  col+=albedo*vec3f(.91,1.,.54)*crownHeight*(.082+1.69*sunRim)*day*(1.-.87*wet);
+  col+=albedo*vec3f(.99,1.,.71)*crownHeight*(.082+1.69*sunRim)*day*(1.-.87*wet);
   let backlight=thin*(.56+.44*sheet)*smoothstep(.08,.63,shadeV);
   let scatter=pow(sat(dot(-l,v)),4.)*backlight;
   col+=albedo*vec3f(.84,1.08,.55)*thin*(.22+.91*backlight)*(.21+.79*access)*day*(1.-wet*.78);
@@ -550,13 +572,13 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
    col*=mix(vec3f(.722,.704,.651),vec3f(1.245,1.132,.972),sunEdge);
   col+=albedo*vec3f(.128,.187,.224)*(1.-day)*(.38+.62*access);
    let thinVeins=sub*smoothstep(.36,.59,sub);
-   col+=albedo*vec3f(1.04,1.23,.71)*thinVeins*(sunCol*shadeV*(.044+.52*scatter)+diffuseGI*fade*.66);
+   col+=albedo*vec3f(1.04,1.23,.71)*thinVeins*(sunCol*shadeV*(.087+.781*back)+diffuseGI*fade*.66+bounce*.47);
    col+=vec3f(.13,.19,.048)*scatter*sub*(.28+.82*albedo.g)*day*(1.-.75*wet);
  }
  if(k==14&&mat.tint.w>1.5){col+=albedo*(.071+.297*(1.-day))*(.61+.39*access);}
  if(!leaf&&k!=8){col+=skySpec*mix(.16,1.,1.-rough)*ao*(.47+.53*shadeV);}
  if(k==1){
-   let opening=exp(-.538*distance(p,u.foot.xyz));
+   let opening=exp(-.522*distance(p,u.foot.xyz));
    let litFoot=normalize(u.foot.xyz+vec3f(.24,1.23,-.36)-p);
    let lowFill=dot(n-geom,litFoot);
    col+=albedo*vec3f(.58,.79,1.24)*opening*(.22+.54*lowFill)*(.3+.7*(1.-day));
@@ -564,7 +586,7 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
    let sheen=pow(sat(dot(n,normalize(v+normalize(vec3f(-.5,.74,.47))))),32.);
    let wetSky=vec3f(.021,.042,.057)*(1.-day)*smoothstep(.27,.74,a.c.r)*canopyOpen;
    col+=wetSky*ao*(.025+.099*sheen+.086*wet*pool);
-   col+=ao*vec3f(.90,.94,1.)*(.011+.041*sheen)*(.30+.70*day)*(.64+.36*shadeV);
+   col+=ao*vec3f(.90,.94,1.)*(.011+.041*sheen+.049*wet*ao*opening)*(.30+.70*day)*(.64+.36*shadeV);
    col*=mix(vec3f(.91,1.01,1.105),vec3f(1.17,1.065,.89),day);
   }
  if(k==1||k==50){
@@ -574,13 +596,14 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
    let smoothFace=ao*ao*(.36+.64*canopyOpen);
    let dappling=shadeV*(1.-wet)*day*smoothstep(.51,.88,a.c.r);
    // Diffuse return on the lifted, polished faces of pavers. Keep the recessed joints dark.
-   col+=vec3f(.141,.133,.111)*ao*ao*ao*smoothstep(.63,.97,a.c.r*a.c.g)*day*(1.-shadeV)*(1.-wet)*(.46+.54*rim);
+   col+=vec3f(.189,.182,.156)*ao*ao*ao*smoothstep(.63,.97,a.c.r*a.c.g)*day*(1.-shadeV)*(1.-wet)*(.46+.54*rim);
    col+=vec3f(.106,.093,.069)*dappling*smoothFace*(.5+.5*n.y);
    col+=smoothFace*(.09+.53*rim)*vec3f(.041,.053,.058)*(.26+wet*.63)*(1.-pool*.71)*(1.-submerged);
    col*=mix(vec3f(.87,.934,1.015),vec3f(1.),max(shadeV,1.-wet));
    let cold=(1.-day)*(.47+.53*(1.-u.foot.w));
-   let lampSpill=vec3f(.083,.035,.012)*smoothstep(.042,.64,amber)*ao;
-   col+=cold*lampSpill;
+   let lampSpill=vec3f(.179,.054,.014)*smoothstep(.011,.36,amber)*ao;
+   col+=cold*lampSpill*mix(.47,1.,wet);
+   col+=vec3f(.037,.042,.046)*smoothFace*wet*wet*(1.-day)*rim*ao;
  }
  // Direct irradiance and wet specular response are evaluated per receiver.
  if(dist<105.&&(dist>27.||axisLight.w>.0001)){
@@ -595,10 +618,10 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
        let ld=ray*inverseSqrt(max(r2,.0001));
        let att=1.-r2/17.;
        let cloth=mix(.32,1.,sat(dot(ld,n)));
-       let scatter=highlight(n,v,ld,normalize(ld+v),sqrt(rough*rough+.066/(r2+.4)),.041);
+       let scatter=highlight(n,v,ld,normalize(ld+v),sqrt(rough*rough+.066/(r2+.4)+min(.016,.13*variance)),.041);
        let pulse=.992+.019*sin(t*3.04+dot(emitter.xz,vec2f(.379,.291)));
        let strength=emitter.w*att*att*pulse*(1.-.72*day)/(r2+.33);
-       col+=vec3f(1.,.543,.213)*strength*(albedo*(.093*ao+.49*cloth)+min(.23,scatter)*(.62+1.44*damp))*(1.-smoothstep(84.,105.,dist));
+       col+=vec3f(1.,.406,.132)*strength*(albedo*(.104*ao+.81*cloth)+min(.47,scatter)*(1.85+1.11*damp))*(1.-smoothstep(84.,105.,dist));
      }
    }
  }
@@ -635,16 +658,16 @@ fn colorAt(a:Out,front:bool,isLand:bool)->vec4f{
    }
   }
   wave+=stepSlope*1.67;
-  let shift=slope*(.009+.009*(1.-pool))+wave*.019*max(u.foot.w,.49);
+  let shift=n.xz*(.039+.016*pool)+wave*.014*max(u.foot.w,.49);
   let uvp=(u.vp*vec4f(p,1)).xy/(u.vp*vec4f(p,1)).w*vec2f(.5,-.5)+.5+shift;
-  let roughMip=clamp(.32+1.22*(1.-pool)+.35*wet+.38*sat(length(fwidth(shift))*170.),0.,2.);
+  let roughMip=clamp(.16+1.21*(1.-pool)+.17*wet+.38*sat(length(fwidth(shift))*170.),0.,2.);
   let reflected=textureSampleLevel(refl,clampSam,uvp,roughMip).rgb;
   let nv=sat(dot(v,n));
-  let factor=.249+.405*pow(1.-nv,3.);
+  let factor=.278+.405*pow(1.-nv,3.);
   let glint=smoothstep(.026,.139,dot(reflected,vec3f(.22,.70,.08)));
   let sheenSky=vec3f(.011,.015,.022)*(.5+day);
-  let reach=pool*.82*(1.-smoothstep(21.,40.,dist))*(1.-smoothstep(.08,.61,abs(p.y-u.env.w)));
-  col=mix(col,col*.54+factor*(reflected*(1.+.56*glint)*vec3f(1.38,1.32,1.26)+sheenSky)*ao+vec3f(.035,.059,.085)*length(wave)*u.foot.w+vec3f(.18,.24,.26)*length(stepSlope),reach);
+  let reach=pool*.91*(1.-smoothstep(21.,40.,dist))*(1.-smoothstep(.08,.61,abs(p.y-u.env.w)));
+  col=mix(col,col*.54+factor*(reflected*(1.+(.56+.49*(1.-day))*glint)*vec3f(1.38,1.32,1.26)+sheenSky)*ao+vec3f(.035,.059,.085)*length(wave)*u.foot.w+vec3f(.18,.24,.26)*length(stepSlope),reach);
  }
  if(k==1||k==50){
    let foot=(p.xz-u.foot.xz)*vec2f(1.53,2.18);
@@ -712,7 +735,8 @@ fn rotate(q:vec2f)->vec2f{return vec2f(.57*q.x-.822*q.y,.822*q.x+.57*q.y);}
  let nearZ=.08/(1.00019-textureLoad(depth,vec2i(clamp(uv+off,vec2f(0),vec2f(.9999))*sz),0))-1./a.pos.w;
  off*=smoothstep(.02,.22,nearZ)*(1.-smoothstep(.14,.64,abs(nearZ-h)));
  let raw=textureSampleLevel(scene,clampSam,uv+off,0).rgb;
- let bottom=mix(raw,textureSampleLevel(scene,clampSam,uv,0).rgb,.07+.17*sat(length(fwidth(off))*318.));
+ let straight=textureSampleLevel(scene,clampSam,uv,0).rgb;
+ let bottom=mix(raw,straight,.07+.17*sat(length(fwidth(off))*318.));
  let path=min(h,max(.045,a.bank.w+.042)/max(.16,v.y));
  let trans=exp(-vec3f(1.04,.46,.398)*min(path,5.));
  let sunlit=vis(p,vec3f(0,1,0));let tint=mix(vec3f(.19,.31,.56),vec3f(1),u.sun.w)*(1.-.58*rain);
@@ -731,7 +755,7 @@ fn rotate(q:vec2f)->vec2f{return vec2f(.57*q.x-.822*q.y,.822*q.x+.57*q.y);}
  let margin=smoothstep(.001,.042,min(band.x,band.y));
  let mirrored=clamp(planeUV+projected*vec2f(.62,1.)*(.069+.021*rain)*margin,vec2f(.002),vec2f(.998));
  // Pre-filter the reflected HDR image before sampling it. Preserve subpixel highlights.
- let level=1.37+1.12*rain+smoothstep(.03,.23,length(fwidth(n)));
+ let level=1.17+1.20*rain+smoothstep(.03,.23,length(fwidth(n)));
  var c=textureSampleLevel(refl,clampSam,mirrored,min(3.,level)).rgb;
  c=mix(vec3f(.075,.154,.179)*tint,c,(1.-smoothstep(31.,43.,dist))*margin);
  c*=mix(vec3f(.93,.975,1.),vec3f(.975),rain);
@@ -766,5 +790,5 @@ fn rotate(q:vec2f)->vec2f{return vec2f(.57*q.x-.822*q.y,.822*q.x+.57*q.y);}
  // Shore receives a narrow sky sheen instead of a continuous bright rim.
  col+=vec3f(.021,.027,.029)*sunlit*tint*exp(-h*5.)*(.36+.64*b.g);
  col=mix(col,col*vec3f(.71,.81,.94)+vec3f(.006,.015,.017)*tint*(1.-.56*haze),rain*.84);
- return vec4f(mix(textureSampleLevel(scene,clampSam,uv,0.).rgb,atmo(col,p,dist),wetEdge),.55);
+ return vec4f(mix(straight,atmo(col,p,dist),wetEdge),.55);
 }
