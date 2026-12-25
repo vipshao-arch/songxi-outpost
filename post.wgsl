@@ -205,11 +205,11 @@ struct Final{@location(0) display:vec4f,@location(1) history:vec4f}
  let stable=abs(past.a-d)<max(.08,.028*d)&&u.effects.w>.5&&all(abs(prevUV-.5)<vec2f(.5));
  let response=smoothstep(.035,.20,abs(dot(c-past.rgb,vec3f(.22,.70,.08))));
  let detail=(c*4.-b-l-t-bot);
- let smoothed=mix(c,clamp(past.rgb,mn-.004,mx+.004),select(0.,mix(.765,.12,response),stable));
+ let smoothed=mix(c,clamp(past.rgb,mn-.004,mx+.004),select(0.,mix(select(.765,.58,step.y>1./1200.),.12,response),stable));
  var out:Final;out.history=vec4f(smoothed,d);
  c=smoothed;
  c+=textureSampleLevel(glow,sam,uv,0).rgb;
- c+=clamp(detail*.124,vec3f(-.016),vec3f(.021));
+ c+=clamp(detail*select(.124,.186,step.y>1./1200.),vec3f(-.016),vec3f(.021));
  c=max(c-vec3f(.0049,.0053,.005),vec3f(.00005));c=mix(vec3f(dot(c,vec3f(.22,.71,.07))),c,1.012);c*=1.-.485*dot(uv-.5,uv-.5);
  c*=mix(vec3f(1.063,1.,.927),vec3f(1.046,1.,.945),day)*(.88+.21*smoothstep(.01,.26,dot(c,vec3f(.22,.7,.08))));
  // Soft shoulder in linear light. Interpolate tone curves, never display-space values.
